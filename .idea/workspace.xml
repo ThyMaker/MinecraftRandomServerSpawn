@@ -4,7 +4,7 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="5643caa9-5f03-4156-a4ee-5b91fde05964" name="Changes" comment="Creating repository" />
+    <list default="true" id="5643caa9-5f03-4156-a4ee-5b91fde05964" name="Changes" comment="Created general outline and started on functions" />
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -15,6 +15,31 @@
       <ProjectState />
     </projectState>
   </component>
+  <component name="ExternalProjectsManager">
+    <system id="GRADLE">
+      <state>
+        <task path="$PROJECT_DIR$">
+          <activation />
+        </task>
+        <projects_view>
+          <tree_state>
+            <expand>
+              <path>
+                <item name="" type="6a2764b6:ExternalProjectsStructure$RootNode" />
+                <item name="RandomServerSpawn" type="f1a62948:ProjectNode" />
+              </path>
+              <path>
+                <item name="" type="6a2764b6:ExternalProjectsStructure$RootNode" />
+                <item name="RandomServerSpawn" type="f1a62948:ProjectNode" />
+                <item name="Tasks" type="e4a08cd1:TasksNode" />
+              </path>
+            </expand>
+            <select />
+          </tree_state>
+        </projects_view>
+      </state>
+    </system>
+  </component>
   <component name="Git.Settings">
     <option name="RECENT_BRANCH_BY_REPOSITORY">
       <map>
@@ -23,37 +48,37 @@
     </option>
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
-  <component name="GitHubPullRequestSearchHistory"><![CDATA[{
-  "lastFilter": {
-    "state": "OPEN",
-    "assignee": "ThyMaker"
+  <component name="GitHubPullRequestSearchHistory">{
+  &quot;lastFilter&quot;: {
+    &quot;state&quot;: &quot;OPEN&quot;,
+    &quot;assignee&quot;: &quot;ThyMaker&quot;
   }
-}]]></component>
-  <component name="GithubPullRequestsUISettings"><![CDATA[{
-  "selectedUrlAndAccountId": {
-    "url": "https://github.com/ThyMaker/MinecraftRandomServerSpawn",
-    "accountId": "7f8e1164-74c7-4fe9-b0e7-e30a8520edbf"
+}</component>
+  <component name="GithubPullRequestsUISettings">{
+  &quot;selectedUrlAndAccountId&quot;: {
+    &quot;url&quot;: &quot;https://github.com/ThyMaker/MinecraftRandomServerSpawn&quot;,
+    &quot;accountId&quot;: &quot;7f8e1164-74c7-4fe9-b0e7-e30a8520edbf&quot;
   }
-}]]></component>
+}</component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="1.000000022901225" />
-      <entry key="MS500" value="1.0296852813516584" />
-      <entry key="S2" value="1.4939201118114815" />
-      <entry key="S5" value="2.0656271331222675" />
-      <entry key="S10" value="2.4405445083957504" />
-      <entry key="S30" value="2.7873493115783483" />
-      <entry key="S60" value="2.88996534534708" />
-      <entry key="M2" value="2.944018626109891" />
-      <entry key="M5" value="2.9773712031924973" />
-      <entry key="M10" value="2.988645813143535" />
-      <entry key="M15" value="2.9924216692829813" />
-      <entry key="M30" value="2.9962063904749754" />
-      <entry key="H1" value="2.9981020827383293" />
-      <entry key="H2" value="2.999050763061965" />
-      <entry key="H4" value="2.999525311931367" />
-      <entry key="D1" value="2.9999208756533444" />
-      <entry key="W1" value="2.9999886962851003" />
+      <entry key="MS100" value="1.000690533968386" />
+      <entry key="MS500" value="1.238503244428987" />
+      <entry key="S2" value="2.221040164088241" />
+      <entry key="S5" value="3.990040826997931" />
+      <entry key="S10" value="5.982475612814896" />
+      <entry key="S30" value="8.744245551512698" />
+      <entry key="S60" value="9.773406200242286" />
+      <entry key="M2" value="10.35947149604614" />
+      <entry key="M5" value="10.736893173164452" />
+      <entry key="M10" value="10.867265858045917" />
+      <entry key="M15" value="10.911245799248514" />
+      <entry key="M30" value="10.955489910566016" />
+      <entry key="H1" value="10.977711594498185" />
+      <entry key="H2" value="10.988847442817148" />
+      <entry key="H4" value="10.994421631018255" />
+      <entry key="D1" value="10.999069981352976" />
+      <entry key="W1" value="10.999867133077428" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
@@ -75,29 +100,29 @@
       <entry key="W1" value="0.0" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="0.9592641414463894" />
-      <entry key="MS500" value="1.0211935834684895" />
-      <entry key="S2" value="1.4892048559189843" />
-      <entry key="S5" value="2.0607604342683183" />
-      <entry key="S10" value="2.436883406501694" />
-      <entry key="S30" value="2.785717852511823" />
-      <entry key="S60" value="2.8890865793844887" />
-      <entry key="M2" value="2.9435624676842833" />
-      <entry key="M5" value="2.977184576889179" />
-      <entry key="M10" value="2.9885517944753834" />
-      <entry key="M15" value="2.9923588325125667" />
-      <entry key="M30" value="2.9961748930403616" />
-      <entry key="H1" value="2.9980863142172764" />
-      <entry key="H2" value="2.99904287384532" />
-      <entry key="H4" value="2.999521366083367" />
-      <entry key="D1" value="2.999920217839778" />
-      <entry key="W1" value="2.999988602307515" />
+      <entry key="MS100" value="0.97333127039708" />
+      <entry key="MS500" value="1.2319769819419248" />
+      <entry key="S2" value="2.2181825877353525" />
+      <entry key="S5" value="3.987126169085869" />
+      <entry key="S10" value="5.979237898207024" />
+      <entry key="S30" value="8.742038971034011" />
+      <entry key="S60" value="9.772060720932826" />
+      <entry key="M2" value="10.358726660050516" />
+      <entry key="M5" value="10.73657622398155" />
+      <entry key="M10" value="10.867104060730549" />
+      <entry key="M15" value="10.911137184196749" />
+      <entry key="M30" value="10.955435224963711" />
+      <entry key="H1" value="10.977684156613597" />
+      <entry key="H2" value="10.988833700033108" />
+      <entry key="H4" value="10.994414753656919" />
+      <entry key="D1" value="10.999068834296255" />
+      <entry key="W1" value="10.999866969191851" />
     </decayedShown>
   </component>
-  <component name="ProjectColorInfo"><![CDATA[{
-  "associatedIndex": 3,
-  "fromUser": false
-}]]></component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 3,
+  &quot;fromUser&quot;: false
+}</component>
   <component name="ProjectId" id="3GpyTUn2gDJYx62Th0FykKbQ8hx" />
   <component name="ProjectViewState">
     <option name="hideEmptyMiddlePackages" value="true" />
@@ -106,6 +131,7 @@
   <component name="PropertiesComponent"><![CDATA[{
   "keyToString": {
     "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.git.unshallow": "true",
     "RunOnceActivity.typescript.service.memoryLimit.init": "true",
     "codeWithMe.voiceChat.enabledByDefault": "false",
     "git-widget-placeholder": "main",
@@ -155,6 +181,7 @@
   </component>
   <component name="VcsManagerConfiguration">
     <MESSAGE value="Creating repository" />
-    <option name="LAST_COMMIT_MESSAGE" value="Creating repository" />
+    <MESSAGE value="Created general outline and started on functions" />
+    <option name="LAST_COMMIT_MESSAGE" value="Created general outline and started on functions" />
   </component>
 </project>
