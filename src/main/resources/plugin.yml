@@ -1,0 +1,6 @@
+name: RandomServerSpawn
+version: '${version}'
+
+main: com.github.thymaker.randomServerSpawn.RandomServerSpawn
+api-version: '26.2'
+load: POSTWORLD
