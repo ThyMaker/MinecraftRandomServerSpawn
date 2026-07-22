@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="SELECTIVE" />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="5643caa9-5f03-4156-a4ee-5b91fde05964" name="Changes" comment="Creating repository" />
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="ExternalProjectsData">
+    <projectState path="$PROJECT_DIR$">
+      <ProjectState />
+    </projectState>
+  </component>
+  <component name="Git.Settings">
+    <option name="RECENT_BRANCH_BY_REPOSITORY">
+      <map>
+        <entry key="$PROJECT_DIR$" value="master" />
+      </map>
+    </option>
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
+  </component>
+  <component name="GitHubPullRequestSearchHistory"><![CDATA[{
+  "lastFilter": {
+    "state": "OPEN",
+    "assignee": "ThyMaker"
+  }
+}]]></component>
+  <component name="GithubPullRequestsUISettings"><![CDATA[{
+  "selectedUrlAndAccountId": {
+    "url": "https://github.com/ThyMaker/MinecraftRandomServerSpawn",
+    "accountId": "7f8e1164-74c7-4fe9-b0e7-e30a8520edbf"
+  }
+}]]></component>
+  <component name="NextEditCompletionFeaturesState">
+    <decayedCancelled>
+      <entry key="MS100" value="1.000000022901225" />
+      <entry key="MS500" value="1.0296852813516584" />
+      <entry key="S2" value="1.4939201118114815" />
+      <entry key="S5" value="2.0656271331222675" />
+      <entry key="S10" value="2.4405445083957504" />
+      <entry key="S30" value="2.7873493115783483" />
+      <entry key="S60" value="2.88996534534708" />
+      <entry key="M2" value="2.944018626109891" />
+      <entry key="M5" value="2.9773712031924973" />
+      <entry key="M10" value="2.988645813143535" />
+      <entry key="M15" value="2.9924216692829813" />
+      <entry key="M30" value="2.9962063904749754" />
+      <entry key="H1" value="2.9981020827383293" />
+      <entry key="H2" value="2.999050763061965" />
+      <entry key="H4" value="2.999525311931367" />
+      <entry key="D1" value="2.9999208756533444" />
+      <entry key="W1" value="2.9999886962851003" />
+    </decayedCancelled>
+    <decayedSelected>
+      <entry key="MS100" value="0.0" />
+      <entry key="MS500" value="0.0" />
+      <entry key="S2" value="0.0" />
+      <entry key="S5" value="0.0" />
+      <entry key="S10" value="0.0" />
+      <entry key="S30" value="0.0" />
+      <entry key="S60" value="0.0" />
+      <entry key="M2" value="0.0" />
+      <entry key="M5" value="0.0" />
+      <entry key="M10" value="0.0" />
+      <entry key="M15" value="0.0" />
+      <entry key="M30" value="0.0" />
+      <entry key="H1" value="0.0" />
+      <entry key="H2" value="0.0" />
+      <entry key="H4" value="0.0" />
+      <entry key="D1" value="0.0" />
+      <entry key="W1" value="0.0" />
+    </decayedSelected>
+    <decayedShown>
+      <entry key="MS100" value="0.9592641414463894" />
+      <entry key="MS500" value="1.0211935834684895" />
+      <entry key="S2" value="1.4892048559189843" />
+      <entry key="S5" value="2.0607604342683183" />
+      <entry key="S10" value="2.436883406501694" />
+      <entry key="S30" value="2.785717852511823" />
+      <entry key="S60" value="2.8890865793844887" />
+      <entry key="M2" value="2.9435624676842833" />
+      <entry key="M5" value="2.977184576889179" />
+      <entry key="M10" value="2.9885517944753834" />
+      <entry key="M15" value="2.9923588325125667" />
+      <entry key="M30" value="2.9961748930403616" />
+      <entry key="H1" value="2.9980863142172764" />
+      <entry key="H2" value="2.99904287384532" />
+      <entry key="H4" value="2.999521366083367" />
+      <entry key="D1" value="2.999920217839778" />
+      <entry key="W1" value="2.999988602307515" />
+    </decayedShown>
+  </component>
+  <component name="ProjectColorInfo"><![CDATA[{
+  "associatedIndex": 3,
+  "fromUser": false
+}]]></component>
+  <component name="ProjectId" id="3GpyTUn2gDJYx62Th0FykKbQ8hx" />
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
+    "codeWithMe.voiceChat.enabledByDefault": "false",
+    "git-widget-placeholder": "main",
+    "ignore.virus.scanning.warn.message": "true",
+    "kotlin-language-version-configured": "true",
+    "node.js.detected.package.eslint": "true",
+    "node.js.detected.package.tslint": "true",
+    "node.js.selected.package.eslint": "(autodetect)",
+    "node.js.selected.package.tslint": "(autodetect)",
+    "nodejs_package_manager_path": "npm",
+    "project.structure.last.edited": "Project",
+    "project.structure.proportion": "0.0",
+    "project.structure.side.proportion": "0.0"
+  }
+}]]></component>
+  <component name="RunManager">
+    <configuration default="true" type="KotlinStandaloneScriptRunConfigurationType">
+      <option name="filePath" />
+      <method v="2" />
+    </configuration>
+    <configuration default="true" type="Tox" factoryName="Tox">
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <option name="SDK_HOME" value="" />
+      <option name="WORKING_DIRECTORY" value="" />
+      <option name="IS_MODULE_SDK" value="false" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <option name="DEBUG_JUST_MY_CODE" value="false" />
+      <option name="RUN_TOOL" value="" />
+      <method v="2" />
+    </configuration>
+  </component>
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="Default task">
+      <changelist id="5643caa9-5f03-4156-a4ee-5b91fde05964" name="Changes" comment="" />
+      <created>1784682814955</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1784682814955</updated>
+    </task>
+    <servers />
+  </component>
+  <component name="TypeScriptGeneratedFilesManager">
+    <option name="version" value="3" />
+  </component>
+  <component name="VcsManagerConfiguration">
+    <MESSAGE value="Creating repository" />
+    <option name="LAST_COMMIT_MESSAGE" value="Creating repository" />
+  </component>
+</project>
