@@ -1,10 +1,7 @@
 package com.github.thymaker.randomServerSpawn;
 
-import org.bukkit.Material;
 import org.bukkit.block.BlockType;
 import org.bukkit.plugin.java.JavaPlugin;
-
-import java.lang.reflect.Array;
 
 public final class RandomServerSpawn extends JavaPlugin {
 
@@ -22,7 +19,8 @@ public final class RandomServerSpawn extends JavaPlugin {
         // Plugin startup logic
 
         // TODO: Initialize event listeners, important variables, and any other needed resources
-        getServer().getPluginManager().registerEvents(new RSS_PlayerJoinListener(), this);
+        // Player Spawn listener
+        getServer().getPluginManager().registerEvents(new RSS_SpawnControlListener(), this);
     }
 
     @Override
