@@ -1,8 +1,5 @@
 plugins {
     id("java-library")
-
-    id("com.gradleup.shadow") version "9.5.0"
-
     id("xyz.jpenilla.run-paper") version "3.0.2"
 }
 
@@ -13,15 +10,11 @@ repositories {
 
 dependencies {
     compileOnly("io.papermc.paper:paper-api:26.2.build.+")
-    implementation("com.zaxxer:HikariCP:4.0.3")
 }
 
-// Default kts line, made irrelevant
-/*
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(26)
 }
- */
 
 tasks {
     runServer {

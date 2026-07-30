@@ -22,6 +22,7 @@ public final class RandomServerSpawn extends JavaPlugin {
         // Plugin startup logic
 
         // TODO: Initialize event listeners, important variables, and any other needed resources
+        getServer().getPluginManager().registerEvents(new RSS_PlayerJoinListener(), this);
     }
 
     @Override
