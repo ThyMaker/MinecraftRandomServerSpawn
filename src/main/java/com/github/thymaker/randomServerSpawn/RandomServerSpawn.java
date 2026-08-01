@@ -1,8 +1,8 @@
 package com.github.thymaker.randomServerSpawn;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.World;
-import org.bukkit.block.BlockType;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -11,7 +11,7 @@ public final class RandomServerSpawn extends JavaPlugin {
     // Global variables
 
     // World variables for accessing coordinates
-    // NOTE: Might need to set variables when server is loaded, here might not work
+    // NOTE: Might need to set variables when server is loaded, might not work here
     public static World serverWorld = Bukkit.getWorlds().getFirst();
     public static double worldRadius = serverWorld.getWorldBorder().getSize() / 2;
     public static double worldMinX = serverWorld.getWorldBorder().getCenter().getX() - worldRadius;
@@ -33,7 +33,7 @@ public final class RandomServerSpawn extends JavaPlugin {
 
     // List of predefined materials that are safe
     // TODO: Make the list of safe blocks a configurable file that can be passed in
-    public static BlockType[] safeBlocks = {BlockType.GRASS_BLOCK};
+    public static Material[] safeBlocks = {Material.GRASS_BLOCK};
 
     // Player variable for accessing current player
     public static Player player;

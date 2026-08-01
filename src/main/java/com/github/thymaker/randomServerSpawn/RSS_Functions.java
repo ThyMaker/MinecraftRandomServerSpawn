@@ -1,6 +1,6 @@
 package com.github.thymaker.randomServerSpawn;
 
-import org.bukkit.block.BlockType;
+import org.bukkit.Material;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -15,15 +15,14 @@ public class RSS_Functions {
     // Takes in a list of determined safe blocks and a block to compare to and returns true or false if they are the same
     // TODO: Make the list of safe blocks a configurable file that can be passed in
     // TODO: Check if the block is not water-logged and is topsolid
-    public boolean isSafeBlock(BlockType foundBlock) {
+    public boolean isSafeBlock(Material foundBlock) {
 
-        for (BlockType safeBlock : safeBlocks)
+        for (Material safeBlock : safeBlocks)
             return safeBlock == foundBlock;
 
         return false;
     }
 
-    // TODO: Create a function using a switch statement passing a boolean and integer/String for debug text
     // Prints debug text based on use case, but only if debug mode is enabled
     // TODO: Add print statements for each use case
     public void returnDebugText(String useCase) {
@@ -41,18 +40,33 @@ public class RSS_Functions {
         }
     }
 
-    // TODO: Create the following functions...
-
-    // TODO: Create a function that generates random x and z coordinates within the world border
-    public void generateXYSpawnCoords () {
+    // Generates random x and z coordinates within the world border
+    public void generateXYSpawnCoords() {
         x = worldMinX + Math.random() * ((worldMaxX - worldMinX) + 1);
         z = worldMinZ + Math.random() * ((worldMaxZ - worldMinZ) + 1);
     }
 
-    // TODO: Create a function that starts at sea level y coordinate (63) and ends at the maximum build height (256), breaking out when a "safe" block is found at the maximum possible height
-    public void findPlayerSpawn () {
+    // Checks all blocks at the X and Z coords if they are safe to spawn, stopping when one is found
+    // TODO: Make it stop when one at the highest possible point is found
+    public void findSafeBlock() {
+        // Variables for determining spawn
+        boolean safeBlockFound = false;
+        y = 63;
 
+        do {
+            if (isSafeBlock(serverWorld.getBlockAt((int) x, (int) y, (int) z).getType())) {
+                // TODO: Check for a "safe" space above the blocks
+                safeBlockFound = true;
+            }
+            if (!safeBlockFound && y > 255) {
+                y = 63;
+                generateXYSpawnCoords();
+            } else
+                y++;
+        } while (!safeBlockFound);
     }
+
+    // TODO: Create the following functions...
 
     // TODO: Check if there is a "safe" space above the "safe" block
 
@@ -70,7 +84,7 @@ public class RSS_Functions {
 
     // TODO: If coordinates are safe, respawn the player there or within the radius
 
-    // TODO: Consider preventing players from destroying and placing blocks in their spawn
+    // TODO: Use block place and block destroy event listeners and check if a player is within a spawn coordinate and prevent them from building there
 
     // TODO: Separate functions and other events to individual files (i.e. a "functions" file, a "SQL manager" file, a "Main plugin" file, and a "Event Listener" file)
 }
