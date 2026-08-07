@@ -1,6 +1,7 @@
 package com.github.thymaker.randomServerSpawn;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -24,6 +25,10 @@ public final class RandomServerSpawn extends JavaPlugin {
     public static double x = serverWorld.getSpawnLocation().getX();
     public static double y = serverWorld.getSpawnLocation().getY();
     public static double z = serverWorld.getSpawnLocation().getZ();
+
+    public static Location safeBlockLocation = new Location(serverWorld, x, y, z);
+    public static Location safeBlockLocationPlueOne = new Location(serverWorld, x, y+1, z);
+    public static Location safeBlockLocationPlueTwo = new Location(serverWorld, x, y+2, z);
 
 
     // Debug mode for functions and commands

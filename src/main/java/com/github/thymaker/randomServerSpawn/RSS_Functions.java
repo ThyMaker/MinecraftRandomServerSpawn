@@ -1,6 +1,8 @@
 package com.github.thymaker.randomServerSpawn;
 
+import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -46,29 +48,42 @@ public class RSS_Functions {
         z = worldMinZ + Math.random() * ((worldMaxZ - worldMinZ) + 1);
     }
 
-    // Checks all blocks at the X and Z coords if they are safe to spawn, stopping when one is found
-    // TODO: Make it stop when one at the highest possible point is found
+    // Checks all blocks at the X and Z coords if they are safe to spawn, saving the highest possible block at the Y axis
     public void findSafeBlock() {
         // Variables for determining spawn
         boolean safeBlockFound = false;
         y = 63;
+        double prevSafeYCoord = Integer.MIN_VALUE;
 
         do {
-            if (isSafeBlock(serverWorld.getBlockAt((int) x, (int) y, (int) z).getType())) {
-                // TODO: Check for a "safe" space above the blocks
-                safeBlockFound = true;
+            if (isSafeBlock(serverWorld.getBlockAt((int) x, (int) y, (int) z).getType()) && y > prevSafeYCoord) {
+                if (checkForAir()) {
+                    prevSafeYCoord = y;
+
+                    safeBlockFound = true;
+                }
             }
             if (!safeBlockFound && y > 255) {
                 y = 63;
+                prevSafeYCoord = Integer.MIN_VALUE;
+
                 generateXYSpawnCoords();
-            } else
+            } else if (y < 256)
                 y++;
-        } while (!safeBlockFound);
+        } while (!safeBlockFound && prevSafeYCoord != Integer.MIN_VALUE);
+    }
+
+    // Returns true or false if the blocks above the coordinate are "safe" or not
+    public boolean checkForAir() {
+        safeBlockLocation.set(x, y, z);
+
+        safeBlockLocationPlueOne.set(x, y+1, z);
+        safeBlockLocationPlueTwo.set(x, y+2, z);
+
+        return serverWorld.getBlockAt(safeBlockLocationPlueOne).getType() == Material.AIR && serverWorld.getBlockAt(safeBlockLocationPlueTwo).getType() == Material.AIR;
     }
 
     // TODO: Create the following functions...
-
-    // TODO: Check if there is a "safe" space above the "safe" block
 
     // TODO: Check if the biome or climate noise of the chosen coordinates can spawn players based off of the wiki
 
