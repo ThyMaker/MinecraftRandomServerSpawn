@@ -1,8 +1,7 @@
 package com.github.thymaker.randomServerSpawn;
 
-import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.World;
+import org.bukkit.block.Biome;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -17,10 +16,13 @@ public class RSS_Functions {
     // Takes in a list of determined safe blocks and a block to compare to and returns true or false if they are the same
     // TODO: Make the list of safe blocks a configurable file that can be passed in
     // TODO: Check if the block is not water-logged and is topsolid
-    public boolean isSafeBlock(Material foundBlock) {
+    public boolean isSafeBlock() {
+
+        foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
 
         for (Material safeBlock : safeBlocks)
-            return safeBlock == foundBlock;
+            if (foundBlock == safeBlock)
+                return true;
 
         return false;
     }
@@ -49,14 +51,14 @@ public class RSS_Functions {
     }
 
     // Checks all blocks at the X and Z coords if they are safe to spawn, saving the highest possible block at the Y axis
-    public void findSafeBlock() {
+    public void findOriginSpawn() {
         // Variables for determining spawn
         boolean safeBlockFound = false;
         y = 63;
         double prevSafeYCoord = Integer.MIN_VALUE;
 
         do {
-            if (isSafeBlock(serverWorld.getBlockAt((int) x, (int) y, (int) z).getType()) && y > prevSafeYCoord) {
+            if (isSafeBlock() && isSafeBiome() && y > prevSafeYCoord) {
                 if (checkForAir()) {
                     prevSafeYCoord = y;
 
@@ -70,36 +72,80 @@ public class RSS_Functions {
                 generateXYSpawnCoords();
             } else if (y < 256)
                 y++;
-        } while (!safeBlockFound && prevSafeYCoord != Integer.MIN_VALUE);
+        } while (!safeBlockFound && prevSafeYCoord == Integer.MIN_VALUE);
     }
 
     // Returns true or false if the blocks above the coordinate are "safe" or not
     public boolean checkForAir() {
         safeBlockLocation.set(x, y, z);
 
-        safeBlockLocationPlueOne.set(x, y+1, z);
-        safeBlockLocationPlueTwo.set(x, y+2, z);
+        safeBlockLocationPlueOne.set(x, y + 1, z);
+        safeBlockLocationPlueTwo.set(x, y + 2, z);
 
         return serverWorld.getBlockAt(safeBlockLocationPlueOne).getType() == Material.AIR && serverWorld.getBlockAt(safeBlockLocationPlueTwo).getType() == Material.AIR;
     }
 
-    // TODO: Create the following functions...
+    // Takes in a list of determined safe biomes and a block's biome to compare to and returns true or false if they are the same
+    // TODO: Make the list of safe biomes a configurable file that can be passed in
+    public boolean isSafeBiome() {
 
-    // TODO: Check if the biome or climate noise of the chosen coordinates can spawn players based off of the wiki
+        foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
+
+        for (Biome safeBiome : safeBiomes)
+            if (foundBiome == safeBiome)
+                return true;
+
+        return false;
+    }
+
+    // Sets the player's spawn to a location and then teleports them there
+    public void respawnPlayer() {
+        player.setRespawnLocation(safeBlockLocation);
+        player.teleportAsync(safeBlockLocation);
+    }
+
+    public void moveTowardsWorldSpawn() {
+        if (x > serverWorld.getSpawnLocation().getX())
+            x--;
+        else
+            x++;
+        if (z > serverWorld.getSpawnLocation().getZ())
+            z--;
+        else
+            z++;
+    }
+
+    // Checks if the player's saved coordinates are still safe. If coordinates are not safe, find new ones moving towards world spawn
+    public void resetSpawn() {
+        if (!isSafeBiome() && !isSafeBlock()) {
+            boolean safeBlockFound = false;
+            y = 63;
+            double prevSafeYCoord = Integer.MIN_VALUE;
+
+            do {
+                if (isSafeBlock() && isSafeBiome() && y > prevSafeYCoord) {
+                    if (checkForAir()) {
+                        prevSafeYCoord = y;
+
+                        safeBlockFound = true;
+                    }
+                }
+                if (!safeBlockFound && y > 255) {
+                    y = 63;
+                    prevSafeYCoord = Integer.MIN_VALUE;
+
+                    moveTowardsWorldSpawn();
+                } else if (y < 256)
+                    y++;
+            } while (!safeBlockFound && prevSafeYCoord == Integer.MIN_VALUE);
+        }
+    }
+
+    // TODO: Create the following functions...
 
     // TODO: Store coordinates in database
 
-    // TODO: Spawn the player at coordinates
-
-    // TODO: Check if a player does not have a bed or respawn anchor
-
-    // TODO: Check if the player's saved coordinates are still safe
-
-    // TODO: If coordinates are not safe, find new ones
-
-    // TODO: If coordinates are safe, respawn the player there or within the radius
-
-    // TODO: Use block place and block destroy event listeners and check if a player is within a spawn coordinate and prevent them from building there
-
     // TODO: Separate functions and other events to individual files (i.e. a "functions" file, a "SQL manager" file, a "Main plugin" file, and a "Event Listener" file)
+
+    // TODO: Organize functions in order of operations
 }
