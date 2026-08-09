@@ -1,7 +1,10 @@
 package com.github.thymaker.randomServerSpawn;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.block.Biome;
+import org.bukkit.block.Block;
+import org.bukkit.block.data.Waterlogged;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -13,15 +16,33 @@ public class RSS_Functions {
 
     // TODO: Separate functions into separate classes, one for debugging and another for the plugin's main logic
 
+    // TODO: Store coordinates in database
+
+    // TODO: Separate functions and other events to individual files (i.e. a "functions" file, a "SQL manager" file, a "Main plugin" file, and a "Event Listener" file)
+
+    // TODO: Organize functions in order of operations
+
+    // TODO: Go through variable names and add better comments
+
+    // TODO: Convert tasks to Asynchronous tasks when possible
+    // EXAMPLE:
+    // Bukkit.getScheduler().runTaskAsynchronously(this, () -> addPlayerData());
+
     // Takes in a list of determined safe blocks and a block to compare to and returns true or false if they are the same
     // TODO: Make the list of safe blocks a configurable file that can be passed in
-    // TODO: Check if the block is not water-logged and is topsolid
     public boolean isSafeBlock() {
 
         foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
 
+        boolean isWaterLogged = false;
+        Block foundBlockData = serverWorld.getBlockAt((int) x, (int) y, (int) z);
+
+        if (foundBlockData.getBlockData() instanceof Waterlogged) {
+            isWaterLogged = ((Waterlogged) foundBlockData.getBlockData()).isWaterlogged();
+        }
+
         for (Material safeBlock : safeBlocks)
-            if (foundBlock == safeBlock)
+            if (foundBlock == safeBlock && !isWaterLogged)
                 return true;
 
         return false;
@@ -140,12 +161,4 @@ public class RSS_Functions {
             } while (!safeBlockFound && prevSafeYCoord == Integer.MIN_VALUE);
         }
     }
-
-    // TODO: Create the following functions...
-
-    // TODO: Store coordinates in database
-
-    // TODO: Separate functions and other events to individual files (i.e. a "functions" file, a "SQL manager" file, a "Main plugin" file, and a "Event Listener" file)
-
-    // TODO: Organize functions in order of operations
 }

@@ -10,6 +10,7 @@ import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 public class RSS_SpawnControlListeners implements Listener {
 
     // When a player joins the server
+    // TODO: Rename variables and add comments
     @EventHandler
     public void onPlayerJoin(AsyncPlayerSpawnLocationEvent event) {
         // Upon first join
