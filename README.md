@@ -8,7 +8,7 @@ This is achieved by finding a random block in the world, determining if it is "s
 
 This information is then saved into a file so when a player's spawn is changed via a bed or respawn anchor, but is either obstructed or destroyed, they can respawn at their "intial" spawn.
 
-The logic for determining a "safe" spawn for players was determined from information both the [Minecraft Wiki](https://minecraft.wiki/w/World_spawn) and the [Fandom Minecraft Wiki](https://minecraft.fandom.com/wiki/Spawn).
+The logic for determining a "safe" spawn for players was determined with information from the [Minecraftj Wiki](https://minecraft.wiki/w/World_spawn) and the [Fandom Minecraft Wiki](https://minecraft.fandom.com/wiki/Spawn).
 ## On Contributions and Modifications:
 You are free to modify and distribute this codebase as you please. This includes submitting pull requests and making forks.
 
