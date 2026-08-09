@@ -22,6 +22,7 @@ public class RSS_SpawnControlListeners implements Listener {
                 break;
             }
         }
+
         if (event.isNewPlayer()) {
             // Run code for first-time join here
             player.sendMessage("Welcome to the server for the first time!");
@@ -31,7 +32,6 @@ public class RSS_SpawnControlListeners implements Listener {
             functions.findOriginSpawn();
 
             event.setSpawnLocation(safeBlockLocation);
-
         }
     }
 

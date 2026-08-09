@@ -66,14 +66,14 @@ public final class RandomServerSpawn extends JavaPlugin {
 
     // Datasource for MySql
     // TODO: Rename variable
-    public HikariDataSource dataSource = new HikariDataSource();
+    public  HikariDataSource playerDataSource = new HikariDataSource();
 
     @Override
     public void onLoad() {
         // Creates db file
         // TODO: See if logic can be moved to different class
         getDataFolder().mkdirs();
-        this.dataSource.setJdbcUrl("jdbc:sqlite:" + new File(getDataFolder(), "player.db"));
+        this.playerDataSource.setJdbcUrl("JDBC:sqlite:" + new File(getDataFolder(), "player.db"));
     }
 
     @Override
@@ -109,7 +109,7 @@ public final class RandomServerSpawn extends JavaPlugin {
     }
 
     public Connection getConnection() throws SQLException {
-        return this.dataSource.getConnection();
+        return this.playerDataSource.getConnection();
     }
 
     public void addPlayerData() {
@@ -126,9 +126,5 @@ public final class RandomServerSpawn extends JavaPlugin {
             getLogger().severe(e.getMessage());
         }
     }
-
-
-
-
 }
 

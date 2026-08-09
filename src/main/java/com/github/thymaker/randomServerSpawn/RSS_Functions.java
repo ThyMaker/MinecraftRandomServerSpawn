@@ -20,50 +20,12 @@ public class RSS_Functions {
 
     // TODO: Separate functions and other events to individual files (i.e. a "functions" file, a "SQL manager" file, a "Main plugin" file, and a "Event Listener" file)
 
-    // TODO: Organize functions in order of operations
-
     // TODO: Go through variable names and add better comments
 
     // TODO: Convert tasks to Asynchronous tasks when possible
     // EXAMPLE:
     // Bukkit.getScheduler().runTaskAsynchronously(this, () -> addPlayerData());
 
-    // Takes in a list of determined safe blocks and a block to compare to and returns true or false if they are the same
-    // TODO: Make the list of safe blocks a configurable file that can be passed in
-    public boolean isSafeBlock() {
-
-        foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
-
-        boolean isWaterLogged = false;
-        Block foundBlockData = serverWorld.getBlockAt((int) x, (int) y, (int) z);
-
-        if (foundBlockData.getBlockData() instanceof Waterlogged) {
-            isWaterLogged = ((Waterlogged) foundBlockData.getBlockData()).isWaterlogged();
-        }
-
-        for (Material safeBlock : safeBlocks)
-            if (foundBlock == safeBlock && !isWaterLogged)
-                return true;
-
-        return false;
-    }
-
-    // Prints debug text based on use case, but only if debug mode is enabled
-    // TODO: Add print statements for each use case
-    public void returnDebugText(String useCase) {
-        // Default value of text
-        String debugText = "";
-
-        if (debugMode) {
-            switch (useCase) {
-                case "Case 1":
-                    // TODO: Set debug text here
-                    break;
-
-            }
-            System.out.println(debugText);
-        }
-    }
 
     // Generates random x and z coordinates within the world border
     public void generateXYSpawnCoords() {
@@ -96,14 +58,24 @@ public class RSS_Functions {
         } while (!safeBlockFound && prevSafeYCoord == Integer.MIN_VALUE);
     }
 
-    // Returns true or false if the blocks above the coordinate are "safe" or not
-    public boolean checkForAir() {
-        safeBlockLocation.set(x, y, z);
+    // Takes in a list of determined safe blocks and a block to compare to and returns true or false if they are the same
+    // TODO: Make the list of safe blocks a configurable file that can be passed in
+    public boolean isSafeBlock() {
 
-        safeBlockLocationPlueOne.set(x, y + 1, z);
-        safeBlockLocationPlueTwo.set(x, y + 2, z);
+        foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
 
-        return serverWorld.getBlockAt(safeBlockLocationPlueOne).getType() == Material.AIR && serverWorld.getBlockAt(safeBlockLocationPlueTwo).getType() == Material.AIR;
+        boolean isWaterLogged = false;
+        Block foundBlockData = serverWorld.getBlockAt((int) x, (int) y, (int) z);
+
+        if (foundBlockData.getBlockData() instanceof Waterlogged) {
+            isWaterLogged = ((Waterlogged) foundBlockData.getBlockData()).isWaterlogged();
+        }
+
+        for (Material safeBlock : safeBlocks)
+            if (foundBlock == safeBlock && !isWaterLogged)
+                return true;
+
+        return false;
     }
 
     // Takes in a list of determined safe biomes and a block's biome to compare to and returns true or false if they are the same
@@ -119,21 +91,14 @@ public class RSS_Functions {
         return false;
     }
 
-    // Sets the player's spawn to a location and then teleports them there
-    public void respawnPlayer() {
-        player.setRespawnLocation(safeBlockLocation);
-        player.teleportAsync(safeBlockLocation);
-    }
+    // Returns true or false if the blocks above the coordinate are "safe" or not
+    public boolean checkForAir() {
+        safeBlockLocation.set(x, y, z);
 
-    public void moveTowardsWorldSpawn() {
-        if (x > serverWorld.getSpawnLocation().getX())
-            x--;
-        else
-            x++;
-        if (z > serverWorld.getSpawnLocation().getZ())
-            z--;
-        else
-            z++;
+        safeBlockLocationPlueOne.set(x, y + 1, z);
+        safeBlockLocationPlueTwo.set(x, y + 2, z);
+
+        return serverWorld.getBlockAt(safeBlockLocationPlueOne).getType() == Material.AIR && serverWorld.getBlockAt(safeBlockLocationPlueTwo).getType() == Material.AIR;
     }
 
     // Checks if the player's saved coordinates are still safe. If coordinates are not safe, find new ones moving towards world spawn
@@ -159,6 +124,40 @@ public class RSS_Functions {
                 } else if (y < 256)
                     y++;
             } while (!safeBlockFound && prevSafeYCoord == Integer.MIN_VALUE);
+        }
+    }
+
+    public void moveTowardsWorldSpawn() {
+        if (x > serverWorld.getSpawnLocation().getX())
+            x--;
+        else
+            x++;
+        if (z > serverWorld.getSpawnLocation().getZ())
+            z--;
+        else
+            z++;
+    }
+
+    // Sets the player's spawn to a location and then teleports them there
+    public void respawnPlayer() {
+        player.setRespawnLocation(safeBlockLocation);
+        player.teleportAsync(safeBlockLocation);
+    }
+
+    // Prints debug text based on use case, but only if debug mode is enabled
+    // TODO: Add print statements for each use case
+    public void returnDebugText(String useCase) {
+        // Default value of text
+        String debugText = "";
+
+        if (debugMode) {
+            switch (useCase) {
+                case "Case 1":
+                    // TODO: Set debug text here
+                    break;
+
+            }
+            System.out.println(debugText);
         }
     }
 }
