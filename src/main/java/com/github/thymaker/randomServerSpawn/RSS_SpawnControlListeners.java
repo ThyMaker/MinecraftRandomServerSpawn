@@ -100,5 +100,6 @@ public class RSS_SpawnControlListeners implements Listener {
             }
         }
     }
+    // TODO: Write event listener using BlockDestroyEvent to prevent mob griefing and TNT griefing in a protected spawn
     // TODO: Write event listener code to respawn players when they leave The End
 }
