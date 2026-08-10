@@ -1,9 +1,14 @@
 package com.github.thymaker.randomServerSpawn;
 
+import com.destroystokyo.paper.event.block.BlockDestroyEvent;
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
-import org.bukkit.entity.Player;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -13,31 +18,86 @@ public class RSS_SpawnControlListeners implements Listener {
     // TODO: Rename variables and add comments
     @EventHandler
     public void onPlayerJoin(AsyncPlayerSpawnLocationEvent event) {
-        // Upon first join
-        players = serverWorld.getPlayers();
 
-        for (Player currentPlayer : players) {
-            if (currentPlayer.getName().equals(event.getConnection().getProfile().getName())) {
-                player = currentPlayer;
-                break;
+        boolean playerFound = false;
+        playerID = event.getConnection().getProfile().getId();
+
+        if (!playerDataList.isEmpty()) {
+            for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
+                Bukkit.getServer().getConsoleSender().sendMessage("Checking database ID: [" + currentPlayerData.playerDataID + "] against current Player ID: [" + playerID + "]");
+
+                if (currentPlayerData.playerDataID != null && currentPlayerData.playerDataID.equals(playerID)) {
+                    playerFound = true;
+
+                    Bukkit.getServer().getConsoleSender().sendMessage("OLD PLAYER!");
+
+                    if (event.isNewPlayer()) {
+                        safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
+                        event.setSpawnLocation(safeBlockLocation);
+                    }
+                    break;
+                }
             }
         }
 
-        if (event.isNewPlayer()) {
+        if (!playerFound) {
             // Run code for first-time join here
-            player.sendMessage("Welcome to the server for the first time!");
 
-            // Sets the player's spawn if they are new
             functions.generateXYSpawnCoords();
             functions.findOriginSpawn();
 
+            safeBlockLocation = new Location(serverWorld, x, y + 1, z);
             event.setSpawnLocation(safeBlockLocation);
+
+            databaseManager.addPlayerData();
+
+            Bukkit.getServer().getConsoleSender().sendMessage("NEW PLAYER!");
         }
     }
 
-    // TODO: Create event for when a player dies and no respawn point is found
-    // TODO: Check if a player does not have a bed or respawn anchor - Part of listener class
-    // TODO: If coordinates are safe, respawn the player there
+    @EventHandler
+    public void onPlayerRespawn(PlayerRespawnEvent event) {
+        if (!event.isBedSpawn() && !event.isAnchorSpawn()) {
+            for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
+                safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
+                event.setRespawnLocation(safeBlockLocation);
+            }
+        }
+    }
 
-    // TODO: Use block place and block destroy event listeners and check if a player is within a spawn coordinate and prevent them from building there
+    @EventHandler
+    public void onBlockDestroyedInSpawn(BlockBreakEvent event) {
+        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+            Location blockLocation = event.getBlock().getLocation();
+
+            int spawnProtectionRadius = 16;
+
+            if (blockLocation.getWorld() != spawnLocation.getWorld())
+                return;
+
+            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
+                event.setCancelled(true);
+                event.getPlayer().sendMessage("You cannot destroy blocks here. This is a protected spawn!");
+            }
+        }
+    }
+
+    @EventHandler
+    public void onBlockPlacedInSpawn(BlockPlaceEvent event) {
+        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+            Location blockLocation = event.getBlock().getLocation();
+
+            int spawnProtectionRadius = 16;
+
+            if (blockLocation.getWorld() != spawnLocation.getWorld())
+                return;
+
+            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
+                event.setCancelled(true);
+                event.getPlayer().sendMessage("You cannot place blocks here. This is a protected spawn!");
+            }
+        }
+    }
 }

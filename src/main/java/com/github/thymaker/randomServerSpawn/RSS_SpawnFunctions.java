@@ -1,6 +1,5 @@
 package com.github.thymaker.randomServerSpawn;
 
-import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
@@ -8,7 +7,7 @@ import org.bukkit.block.data.Waterlogged;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
-public class RSS_Functions {
+public class RSS_SpawnFunctions {
 
     // TODO: Separate functions for plugin's main logic for easier debugging
 
@@ -102,6 +101,7 @@ public class RSS_Functions {
     }
 
     // Checks if the player's saved coordinates are still safe. If coordinates are not safe, find new ones moving towards world spawn
+    // NOTE: Logic will be replaced by spawn protection
     public void resetSpawn() {
         if (!isSafeBiome() && !isSafeBlock()) {
             boolean safeBlockFound = false;
@@ -127,6 +127,7 @@ public class RSS_Functions {
         }
     }
 
+    // NOTE: Logic will be replaced by spawn protection
     public void moveTowardsWorldSpawn() {
         if (x > serverWorld.getSpawnLocation().getX())
             x--;
@@ -139,9 +140,10 @@ public class RSS_Functions {
     }
 
     // Sets the player's spawn to a location and then teleports them there
+    // NOTE: Logic will be replaced by spawn protection
     public void respawnPlayer() {
-        player.setRespawnLocation(safeBlockLocation);
-        player.teleportAsync(safeBlockLocation);
+        //player.setRespawnLocation(safeBlockLocation);
+        //player.teleportAsync(safeBlockLocation);
     }
 
     // Prints debug text based on use case, but only if debug mode is enabled

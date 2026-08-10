@@ -6,38 +6,34 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Biome;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.SQLException;
-import java.util.List;
+import java.util.ArrayList;
+import java.util.UUID;
 
 public final class RandomServerSpawn extends JavaPlugin {
 
     // Global variables
-    // NOTE: Might need to set variables when server is loaded, might not work here
 
     // World variables for accessing coordinates
-    public static World serverWorld = Bukkit.getWorlds().getFirst();
-    public static double worldRadius = serverWorld.getWorldBorder().getSize() / 2;
-    public static double worldMinX = serverWorld.getWorldBorder().getCenter().getX() - worldRadius;
-    public static double worldMaxX = serverWorld.getWorldBorder().getCenter().getX() + worldRadius;
-    public static double worldMinZ = serverWorld.getWorldBorder().getCenter().getZ() - worldRadius;
-    public static double worldMaxZ = serverWorld.getWorldBorder().getCenter().getZ() + worldRadius;
+    public static World serverWorld;
+    public static double worldRadius;
+    public static double worldMinX;
+    public static double worldMaxX;
+    public static double worldMinZ;
+    public static double worldMaxZ;
 
     // Variables for X, Y, and X, coords
     // Defaults to server spawn
-    public static double x = serverWorld.getSpawnLocation().getX();
-    public static double y = serverWorld.getSpawnLocation().getY();
-    public static double z = serverWorld.getSpawnLocation().getZ();
+    public static double x;
+    public static double y;
+    public static double z;
 
     // Stored values for a "safe" block's location
-    public static Location safeBlockLocation = new Location(serverWorld, x, y, z);
-    public static Location safeBlockLocationPlueOne = new Location(serverWorld, x, y + 1, z);
-    public static Location safeBlockLocationPlueTwo = new Location(serverWorld, x, y + 2, z);
+    public static Location safeBlockLocation;
+    public static Location safeBlockLocationPlueOne;
+    public static Location safeBlockLocationPlueTwo;
 
     // Debug mode for functions and commands
     // Default is false
@@ -46,32 +42,32 @@ public final class RandomServerSpawn extends JavaPlugin {
 
     // List of predefined materials that are safe
     // TODO: Make the list of safe blocks a configurable file that can be passed in
-    public static Material[] safeBlocks = {Material.GRASS_BLOCK};    public static Material foundBlock = foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
+    public static Material[] safeBlocks = {Material.GRASS_BLOCK};
+    public static Material foundBlock;
 
     // List of predefined biomes that are safe
     // TODO: Make the list of safe biomes a configurable file that can be passed in
     public static Biome[] safeBiomes = {Biome.PLAINS, Biome.FOREST, Biome.DARK_FOREST, Biome.TAIGA, Biome.JUNGLE, Biome.SAVANNA};
 
     // Variable for saving the biome found at a coordinate
-    public static Biome foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
+    public static Biome foundBiome;
 
-    // Player variables for accessing current player
-    public static Player player;
-    public static List<Player> players = serverWorld.getPlayers();
+    public static UUID playerID;
 
     // Variables of classes
-    public static RSS_Functions functions = new RSS_Functions();
+    public static RSS_SpawnFunctions functions = new RSS_SpawnFunctions();
     public static RSS_SpawnControlListeners listeners = new RSS_SpawnControlListeners();
-    public static RSS_DatabaseManager databaseManager = new RSS_DatabaseManager();
+    public static RSS_DatabaseManager databaseManager;
+
+    public static ArrayList<RSS_DatabaseManager.PlayerData> playerDataList;
 
     // Datasource for MySql
     // TODO: Rename variable
-    public  HikariDataSource playerDataSource = new HikariDataSource();
+    public HikariDataSource playerDataSource = new HikariDataSource();
 
     @Override
     public void onLoad() {
         // Creates db file
-        // TODO: See if logic can be moved to different class
         getDataFolder().mkdirs();
         this.playerDataSource.setJdbcUrl("JDBC:sqlite:" + new File(getDataFolder(), "player.db"));
     }
@@ -80,11 +76,43 @@ public final class RandomServerSpawn extends JavaPlugin {
     public void onEnable() {
         // Plugin startup logic
 
+        serverWorld = Bukkit.getWorlds().getFirst();
+
+        worldRadius = serverWorld.getWorldBorder().getSize() / 2;
+        worldMinX = serverWorld.getWorldBorder().getCenter().getX() - worldRadius;
+        worldMaxX = serverWorld.getWorldBorder().getCenter().getX() + worldRadius;
+        worldMinZ = serverWorld.getWorldBorder().getCenter().getZ() - worldRadius;
+        worldMaxZ = serverWorld.getWorldBorder().getCenter().getZ() + worldRadius;
+
+        // Variables for X, Y, and X, coords
+        // Defaults to server spawn
+        x = serverWorld.getSpawnLocation().getX();
+        y = serverWorld.getSpawnLocation().getY();
+        z = serverWorld.getSpawnLocation().getZ();
+
+        // Stored values for a "safe" block's location
+        safeBlockLocation = new Location(serverWorld, x, y, z);
+        safeBlockLocationPlueOne = new Location(serverWorld, x, y + 1, z);
+        safeBlockLocationPlueTwo = new Location(serverWorld, x, y + 2, z);
+
+        foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
+
+        // Variable for saving the biome found at a coordinate
+       foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
+
+       databaseManager = new RSS_DatabaseManager(this.playerDataSource, getLogger());
+
+       databaseManager.createPlayerTables();
+
+       // TODO: Player death listener
+
+        playerDataList = new ArrayList<>();
+
+        databaseManager.getPlayerData();
+
         // TODO: Initialize event listeners, important variables, and any other needed resources
         // Player Spawn listener
         getServer().getPluginManager().registerEvents(new RSS_SpawnControlListeners(), this);
-
-        // TODO: Player death listener
     }
 
     @Override
@@ -92,39 +120,6 @@ public final class RandomServerSpawn extends JavaPlugin {
         // Plugin shutdown logic
 
         // TODO: Save data and variables to a file if needed
-    }
-
-    // TODO: See if functions can be moved to another class
-    // TODO: rename variables
-    public void createPlayerTables() {
-        final String sql = "CREATE TABLE IF NOT EXIST players (name TEXT, x DOUBLE, y INT, z INT);";
-
-        try (final Connection connection = getConnection()) {
-            final PreparedStatement statement = connection.prepareStatement(sql);
-
-            statement.execute();
-        } catch (SQLException e) {
-            getLogger().severe(e.getMessage());
-        }
-    }
-
-    public Connection getConnection() throws SQLException {
-        return this.playerDataSource.getConnection();
-    }
-
-    public void addPlayerData() {
-        final String sql = "INSERT INTO players (name, x, y, z)  VALUES (?, 0, 0, 0);";
-
-        try (final Connection connection = getConnection()) {
-            final PreparedStatement statement = connection.prepareStatement(sql);
-
-            statement.setString(1, player.getName());
-            statement.setInt(2, (int) x);
-            statement.setInt(3, (int) y);
-            statement.setInt(3, (int) z);
-        } catch (SQLException e) {
-            getLogger().severe(e.getMessage());
-        }
     }
 }
 

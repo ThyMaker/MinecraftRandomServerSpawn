@@ -6,6 +6,3 @@ author: Thy Maker
 
 api-version: '26.2'
 load: POSTWORLD
-
-libraries:
-  - com.gradleup:shadow:9.6.1
