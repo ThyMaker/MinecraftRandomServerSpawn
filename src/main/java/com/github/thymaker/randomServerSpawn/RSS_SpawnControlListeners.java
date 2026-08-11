@@ -132,6 +132,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
+    // TODO: Change blockLocation from being set to the entity location to instead loop through all blocks in a for each loop and check if their location is within the protuction bounds
     @EventHandler
     public void onExplosionChangeBlock(EntityExplodeEvent event) {
         for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
@@ -147,4 +148,6 @@ public class RSS_SpawnControlListeners implements Listener {
                 event.blockList().clear();
         }
     }
+
+    // TODO: Create event listeners using BlockPistonExtendEvent and BlockPistonExtractEvent using the same looping logic for a list of affected blocks that the explosion listener uses to prevent piston greifing 
 }
