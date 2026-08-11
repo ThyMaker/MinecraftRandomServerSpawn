@@ -3,7 +3,6 @@ package com.github.thymaker.randomServerSpawn;
 import org.bukkit.Bukkit;
 
 import javax.sql.DataSource;
-import java.nio.ByteBuffer;
 import java.sql.*;
 import java.util.Objects;
 import java.util.UUID;

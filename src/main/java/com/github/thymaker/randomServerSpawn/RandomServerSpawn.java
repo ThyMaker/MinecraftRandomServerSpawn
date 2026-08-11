@@ -98,13 +98,13 @@ public final class RandomServerSpawn extends JavaPlugin {
         foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
 
         // Variable for saving the biome found at a coordinate
-       foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
+        foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
 
-       databaseManager = new RSS_DatabaseManager(this.playerDataSource, getLogger());
+        databaseManager = new RSS_DatabaseManager(this.playerDataSource, getLogger());
 
-       databaseManager.createPlayerTables();
+        databaseManager.createPlayerTables();
 
-       // TODO: Player death listener
+        // TODO: Player death listener
 
         playerDataList = new ArrayList<>();
 

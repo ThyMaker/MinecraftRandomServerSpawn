@@ -9,22 +9,15 @@ import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
 public class RSS_SpawnFunctions {
 
-    // TODO: Separate functions for plugin's main logic for easier debugging
-
-    // TODO: Call each function separately in a step-by-step process to debug logic via commands
-
-    // TODO: Separate functions into separate classes, one for debugging and another for the plugin's main logic
-
-    // TODO: Store coordinates in database
+    // TODO: Separate functions from plugin's main logic for easier debugging
 
     // TODO: Separate functions and other events to individual files (i.e. a "functions" file, a "SQL manager" file, a "Main plugin" file, and a "Event Listener" file)
 
     // TODO: Go through variable names and add better comments
 
-    // TODO: Convert tasks to Asynchronous tasks when possible
+    // TODO: Convert tasks to Asynchronous tasks when possible (Primarily for file writes)
     // EXAMPLE:
     // Bukkit.getScheduler().runTaskAsynchronously(this, () -> addPlayerData());
-
 
     // Generates random x and z coordinates within the world border
     public void generateXYSpawnCoords() {
@@ -98,68 +91,5 @@ public class RSS_SpawnFunctions {
         safeBlockLocationPlueTwo.set(x, y + 2, z);
 
         return serverWorld.getBlockAt(safeBlockLocationPlueOne).getType() == Material.AIR && serverWorld.getBlockAt(safeBlockLocationPlueTwo).getType() == Material.AIR;
-    }
-
-    // Checks if the player's saved coordinates are still safe. If coordinates are not safe, find new ones moving towards world spawn
-    // NOTE: Logic will be replaced by spawn protection
-    public void resetSpawn() {
-        if (!isSafeBiome() && !isSafeBlock()) {
-            boolean safeBlockFound = false;
-            y = 63;
-            double prevSafeYCoord = Integer.MIN_VALUE;
-
-            do {
-                if (isSafeBlock() && isSafeBiome() && y > prevSafeYCoord) {
-                    if (checkForAir()) {
-                        prevSafeYCoord = y;
-
-                        safeBlockFound = true;
-                    }
-                }
-                if (!safeBlockFound && y > 255) {
-                    y = 63;
-                    prevSafeYCoord = Integer.MIN_VALUE;
-
-                    moveTowardsWorldSpawn();
-                } else if (y < 256)
-                    y++;
-            } while (!safeBlockFound && prevSafeYCoord == Integer.MIN_VALUE);
-        }
-    }
-
-    // NOTE: Logic will be replaced by spawn protection
-    public void moveTowardsWorldSpawn() {
-        if (x > serverWorld.getSpawnLocation().getX())
-            x--;
-        else
-            x++;
-        if (z > serverWorld.getSpawnLocation().getZ())
-            z--;
-        else
-            z++;
-    }
-
-    // Sets the player's spawn to a location and then teleports them there
-    // NOTE: Logic will be replaced by spawn protection
-    public void respawnPlayer() {
-        //player.setRespawnLocation(safeBlockLocation);
-        //player.teleportAsync(safeBlockLocation);
-    }
-
-    // Prints debug text based on use case, but only if debug mode is enabled
-    // TODO: Add print statements for each use case
-    public void returnDebugText(String useCase) {
-        // Default value of text
-        String debugText = "";
-
-        if (debugMode) {
-            switch (useCase) {
-                case "Case 1":
-                    // TODO: Set debug text here
-                    break;
-
-            }
-            System.out.println(debugText);
-        }
     }
 }

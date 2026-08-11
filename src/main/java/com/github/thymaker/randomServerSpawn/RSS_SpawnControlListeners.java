@@ -1,13 +1,16 @@
 package com.github.thymaker.randomServerSpawn;
 
-import com.destroystokyo.paper.event.block.BlockDestroyEvent;
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
@@ -66,6 +69,18 @@ public class RSS_SpawnControlListeners implements Listener {
     }
 
     @EventHandler
+    public void onPlayerLeaveEnd(PlayerChangedWorldEvent event) {
+        World worldLeft = event.getFrom();
+
+        if (worldLeft.getEnvironment() == World.Environment.THE_END) {
+            for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
+                safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
+                event.getPlayer().teleportAsync(safeBlockLocation);
+            }
+        }
+    }
+
+    @EventHandler
     public void onBlockDestroyedInSpawn(BlockBreakEvent event) {
         for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
             Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
@@ -100,6 +115,36 @@ public class RSS_SpawnControlListeners implements Listener {
             }
         }
     }
-    // TODO: Write event listener using BlockDestroyEvent to prevent mob griefing and TNT griefing in a protected spawn
-    // TODO: Write event listener code to respawn players when they leave The End
+
+    @EventHandler
+    public void onEntityChangeBlock(EntityChangeBlockEvent event) {
+        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+            Location blockLocation = event.getBlock().getLocation();
+
+            int spawnProtectionRadius = 16;
+
+            if (blockLocation.getWorld() != spawnLocation.getWorld())
+                return;
+
+            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius)
+                event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onExplosionChangeBlock(EntityExplodeEvent event) {
+        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+            Location blockLocation = event.getLocation();
+
+            int spawnProtectionRadius = 16;
+
+            if (blockLocation.getWorld() != spawnLocation.getWorld())
+                return;
+
+            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius)
+                event.blockList().clear();
+        }
+    }
 }
