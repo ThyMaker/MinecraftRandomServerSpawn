@@ -68,6 +68,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
+    // TODO: Make event check for respawn anchor or bed before teleport
     @EventHandler
     public void onPlayerLeaveEnd(PlayerChangedWorldEvent event) {
         World worldLeft = event.getFrom();
