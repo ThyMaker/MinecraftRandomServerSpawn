@@ -4,14 +4,19 @@ import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+
+import java.util.List;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -63,12 +68,14 @@ public class RSS_SpawnControlListeners implements Listener {
         if (!event.isBedSpawn() && !event.isAnchorSpawn()) {
             for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
                 safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
-                event.setRespawnLocation(safeBlockLocation);
+                {
+                    event.setRespawnLocation(safeBlockLocation);
+                    break;
+                }
             }
         }
     }
 
-    // TODO: Make event check for respawn anchor or bed before teleport
     @EventHandler
     public void onPlayerLeaveEnd(PlayerChangedWorldEvent event) {
         World worldLeft = event.getFrom();
@@ -76,7 +83,10 @@ public class RSS_SpawnControlListeners implements Listener {
         if (worldLeft.getEnvironment() == World.Environment.THE_END) {
             for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
                 safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
-                event.getPlayer().teleportAsync(safeBlockLocation);
+                if (event.getPlayer().getRespawnLocation() == safeBlockLocation) {
+                    event.getPlayer().teleportAsync(safeBlockLocation);
+                    break;
+                }
             }
         }
     }
@@ -90,11 +100,12 @@ public class RSS_SpawnControlListeners implements Listener {
             int spawnProtectionRadius = 16;
 
             if (blockLocation.getWorld() != spawnLocation.getWorld())
-                return;
+                continue;
 
             if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
                 event.setCancelled(true);
                 event.getPlayer().sendMessage("You cannot destroy blocks here. This is a protected spawn!");
+                break;
             }
         }
     }
@@ -108,11 +119,12 @@ public class RSS_SpawnControlListeners implements Listener {
             int spawnProtectionRadius = 16;
 
             if (blockLocation.getWorld() != spawnLocation.getWorld())
-                return;
+                continue;
 
             if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
                 event.setCancelled(true);
                 event.getPlayer().sendMessage("You cannot place blocks here. This is a protected spawn!");
+                break;
             }
         }
     }
@@ -126,29 +138,76 @@ public class RSS_SpawnControlListeners implements Listener {
             int spawnProtectionRadius = 16;
 
             if (blockLocation.getWorld() != spawnLocation.getWorld())
-                return;
+                continue;
 
-            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius)
+            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
                 event.setCancelled(true);
+                break;
+            }
         }
     }
 
-    // TODO: Change blockLocation from being set to the entity location to instead loop through all blocks in a for each loop and check if their location is within the protuction bounds
     @EventHandler
     public void onExplosionChangeBlock(EntityExplodeEvent event) {
+        List<Block> blockList = event.blockList();
+        outerLoop:
         for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
             Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
-            Location blockLocation = event.getLocation();
 
-            int spawnProtectionRadius = 16;
+            for (Block explodedBlock : blockList) {
+                int spawnProtectionRadius = 16;
 
-            if (blockLocation.getWorld() != spawnLocation.getWorld())
-                return;
+                if (explodedBlock.getWorld() != spawnLocation.getWorld())
+                    continue;
 
-            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius)
-                event.blockList().clear();
+                if (explodedBlock.getX() < spawnLocation.getX() + spawnProtectionRadius && explodedBlock.getX() > spawnLocation.getX() - spawnProtectionRadius && explodedBlock.getY() < spawnLocation.getY() + spawnProtectionRadius && explodedBlock.getY() > spawnLocation.getY() - spawnProtectionRadius && explodedBlock.getZ() < spawnLocation.getZ() + spawnProtectionRadius && explodedBlock.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
+                    event.setCancelled(true);
+                    break outerLoop;
+                }
+            }
         }
     }
 
-    // TODO: Create event listeners using BlockPistonExtendEvent and BlockPistonExtractEvent using the same looping logic for a list of affected blocks that the explosion listener uses to prevent piston greifing 
+    // TODO: Create event listeners using BlockPistonExtendEvent and BlockPistonExtractEvent using the same looping logic for a list of affected blocks that the explosion listener uses to prevent piston greifing
+    @EventHandler
+    public void onPistonPush(BlockPistonExtendEvent event) {
+        List<Block> blockList = event.getBlocks();
+        outerLoop:
+        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+
+            for (Block pistonBlock : blockList) {
+                int spawnProtectionRadius = 16;
+
+                if (pistonBlock.getWorld() != spawnLocation.getWorld())
+                    continue;
+
+                if (pistonBlock.getX() < spawnLocation.getX() + spawnProtectionRadius && pistonBlock.getX() > spawnLocation.getX() - spawnProtectionRadius && pistonBlock.getY() < spawnLocation.getY() + spawnProtectionRadius && pistonBlock.getY() > spawnLocation.getY() - spawnProtectionRadius && pistonBlock.getZ() < spawnLocation.getZ() + spawnProtectionRadius && pistonBlock.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
+                    event.setCancelled(true);
+                    break outerLoop;
+                }
+            }
+        }
+    }
+
+    @EventHandler
+    public void onPistonPull(BlockPistonRetractEvent event) {
+        List<Block> blockList = event.getBlocks();
+        outerLoop:
+        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+
+            for (Block pistonBlock : blockList) {
+                int spawnProtectionRadius = 16;
+
+                if (pistonBlock.getWorld() != spawnLocation.getWorld())
+                    continue;
+
+                if (pistonBlock.getX() < spawnLocation.getX() + spawnProtectionRadius && pistonBlock.getX() > spawnLocation.getX() - spawnProtectionRadius && pistonBlock.getY() < spawnLocation.getY() + spawnProtectionRadius && pistonBlock.getY() > spawnLocation.getY() - spawnProtectionRadius && pistonBlock.getZ() < spawnLocation.getZ() + spawnProtectionRadius && pistonBlock.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
+                    event.setCancelled(true);
+                    break outerLoop;
+                }
+            }
+        }
+    }
 }

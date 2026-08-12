@@ -120,11 +120,7 @@ public class RSS_DatabaseManager {
             this.playerDataX = playerDataX;
             this.playerDataY = playerDataY;
             this.playerDataZ = playerDataZ;
-
-
         }
-
-
     }
 }
 
