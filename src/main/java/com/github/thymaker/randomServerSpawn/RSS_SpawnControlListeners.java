@@ -150,22 +150,20 @@ public class RSS_SpawnControlListeners implements Listener {
     @EventHandler
     public void onExplosionChangeBlock(EntityExplodeEvent event) {
         List<Block> blockList = event.blockList();
-        outerLoop:
-        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+        blockList.removeIf(explodedBlock -> {
+            for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
+                Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
 
-            for (Block explodedBlock : blockList) {
                 int spawnProtectionRadius = 16;
 
                 if (explodedBlock.getWorld() != spawnLocation.getWorld())
                     continue;
 
-                if (explodedBlock.getX() < spawnLocation.getX() + spawnProtectionRadius && explodedBlock.getX() > spawnLocation.getX() - spawnProtectionRadius && explodedBlock.getY() < spawnLocation.getY() + spawnProtectionRadius && explodedBlock.getY() > spawnLocation.getY() - spawnProtectionRadius && explodedBlock.getZ() < spawnLocation.getZ() + spawnProtectionRadius && explodedBlock.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
-                    event.setCancelled(true);
-                    break outerLoop;
-                }
+                if (explodedBlock.getX() < spawnLocation.getX() + spawnProtectionRadius && explodedBlock.getX() > spawnLocation.getX() - spawnProtectionRadius && explodedBlock.getY() < spawnLocation.getY() + spawnProtectionRadius && explodedBlock.getY() > spawnLocation.getY() - spawnProtectionRadius && explodedBlock.getZ() < spawnLocation.getZ() + spawnProtectionRadius && explodedBlock.getZ() > spawnLocation.getZ() - spawnProtectionRadius)
+                    return true;
             }
-        }
+            return false;
+        });
     }
 
     // TODO: Create event listeners using BlockPistonExtendEvent and BlockPistonExtractEvent using the same looping logic for a list of affected blocks that the explosion listener uses to prevent piston greifing
