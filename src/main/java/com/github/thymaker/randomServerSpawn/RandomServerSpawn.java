@@ -25,7 +25,6 @@ public final class RandomServerSpawn extends JavaPlugin {
     public static double worldMaxZ;
 
     // Variables for X, Y, and X, coords
-    // Defaults to server spawn
     public static double x;
     public static double y;
     public static double z;
@@ -35,34 +34,30 @@ public final class RandomServerSpawn extends JavaPlugin {
     public static Location safeBlockLocationPlueOne;
     public static Location safeBlockLocationPlueTwo;
 
-    // Debug mode for functions and commands
-    // Default is false
-    // TODO: Enable/Disable debug mode in a file
-    public static boolean debugMode = true;    // Variable for saving the block found at a coordinate
-
     // List of predefined materials that are safe
-    // TODO: Make the list of safe blocks a configurable file that can be passed in
     public static Material[] safeBlocks = {Material.GRASS_BLOCK};
+
+    // Variable for saving the block found at a coordinate
     public static Material foundBlock;
 
     // List of predefined biomes that are safe
-    // TODO: Make the list of safe biomes a configurable file that can be passed in
     public static Biome[] safeBiomes = {Biome.PLAINS, Biome.FOREST, Biome.DARK_FOREST, Biome.TAIGA, Biome.JUNGLE, Biome.SAVANNA};
 
     // Variable for saving the biome found at a coordinate
     public static Biome foundBiome;
 
+    // Unique Player ID variable
     public static UUID playerID;
 
     // Variables of classes
     public static RSS_SpawnFunctions functions = new RSS_SpawnFunctions();
-    public static RSS_SpawnControlListeners listeners = new RSS_SpawnControlListeners();
+    public RSS_SpawnControlListeners listeners = new RSS_SpawnControlListeners(this);
     public static RSS_DatabaseManager databaseManager;
 
+    // ArrayList used for accessing the player.db file in code
     public static ArrayList<RSS_DatabaseManager.PlayerData> playerDataList;
 
     // Datasource for MySql
-    // TODO: Rename variable
     public HikariDataSource playerDataSource = new HikariDataSource();
 
     @Override
@@ -76,15 +71,18 @@ public final class RandomServerSpawn extends JavaPlugin {
     public void onEnable() {
         // Plugin startup logic
 
+        // Set default values of global variables using data from the loaded world
+
+        // Stores the value of the overworld
         serverWorld = Bukkit.getWorlds().getFirst();
 
+        // Stores values of the world's border
         worldRadius = serverWorld.getWorldBorder().getSize() / 2;
         worldMinX = serverWorld.getWorldBorder().getCenter().getX() - worldRadius;
         worldMaxX = serverWorld.getWorldBorder().getCenter().getX() + worldRadius;
         worldMinZ = serverWorld.getWorldBorder().getCenter().getZ() - worldRadius;
         worldMaxZ = serverWorld.getWorldBorder().getCenter().getZ() + worldRadius;
 
-        // Variables for X, Y, and X, coords
         // Defaults to server spawn
         x = serverWorld.getSpawnLocation().getX();
         y = serverWorld.getSpawnLocation().getY();
@@ -95,31 +93,28 @@ public final class RandomServerSpawn extends JavaPlugin {
         safeBlockLocationPlueOne = new Location(serverWorld, x, y + 1, z);
         safeBlockLocationPlueTwo = new Location(serverWorld, x, y + 2, z);
 
+        // Defaults to the world spawn's block
         foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
 
         // Variable for saving the biome found at a coordinate
         foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
 
+        // Creates database file
         databaseManager = new RSS_DatabaseManager(this.playerDataSource, getLogger());
-
-        databaseManager.createPlayerTables();
-
-        // TODO: Player death listener
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> databaseManager.createPlayerTables());
 
         playerDataList = new ArrayList<>();
 
-        databaseManager.getPlayerData();
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> databaseManager.getPlayerData());
 
-        // TODO: Initialize event listeners, important variables, and any other needed resources
         // Player Spawn listener
-        getServer().getPluginManager().registerEvents(new RSS_SpawnControlListeners(), this);
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> getServer().getPluginManager().registerEvents(new RSS_SpawnControlListeners(this), this));
     }
 
     @Override
     public void onDisable() {
         // Plugin shutdown logic
 
-        // TODO: Save data and variables to a file if needed
     }
 }
 

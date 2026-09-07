@@ -1,5 +1,6 @@
 package com.github.thymaker.randomServerSpawn;
 
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
@@ -8,16 +9,6 @@ import org.bukkit.block.data.Waterlogged;
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
 public class RSS_SpawnFunctions {
-
-    // TODO: Separate functions from plugin's main logic for easier debugging
-
-    // TODO: Separate functions and other events to individual files (i.e. a "functions" file, a "SQL manager" file, a "Main plugin" file, and a "Event Listener" file)
-
-    // TODO: Go through variable names and add better comments
-
-    // TODO: Convert tasks to Asynchronous tasks when possible (Primarily for file writes)
-    // EXAMPLE:
-    // Bukkit.getScheduler().runTaskAsynchronously(this, () -> addPlayerData());
 
     // Generates random x and z coordinates within the world border
     public void generateXYSpawnCoords() {
@@ -37,7 +28,8 @@ public class RSS_SpawnFunctions {
                 if (checkForAir()) {
                     prevSafeYCoord = y;
 
-                    safeBlockFound = true;
+                    if (isNotExistingSpawn())
+                        safeBlockFound = true;
                 }
             }
             if (!safeBlockFound && y > 255) {
@@ -51,7 +43,6 @@ public class RSS_SpawnFunctions {
     }
 
     // Takes in a list of determined safe blocks and a block to compare to and returns true or false if they are the same
-    // TODO: Make the list of safe blocks a configurable file that can be passed in
     public boolean isSafeBlock() {
 
         foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
@@ -71,7 +62,6 @@ public class RSS_SpawnFunctions {
     }
 
     // Takes in a list of determined safe biomes and a block's biome to compare to and returns true or false if they are the same
-    // TODO: Make the list of safe biomes a configurable file that can be passed in
     public boolean isSafeBiome() {
 
         foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
@@ -91,5 +81,23 @@ public class RSS_SpawnFunctions {
         safeBlockLocationPlueTwo.set(x, y + 2, z);
 
         return serverWorld.getBlockAt(safeBlockLocationPlueOne).getType() == Material.AIR && serverWorld.getBlockAt(safeBlockLocationPlueTwo).getType() == Material.AIR;
+    }
+
+    // Returns true or false if spawn that was found exists to another player or not
+    public boolean isNotExistingSpawn() {
+        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+            Location blockLocation = new Location(serverWorld, x, y, z);
+
+            int spawnProtectionRadius = 16;
+
+            if (blockLocation.getWorld() != spawnLocation.getWorld())
+                continue;
+
+            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius)
+                return false;
+
+        }
+        return true;
     }
 }

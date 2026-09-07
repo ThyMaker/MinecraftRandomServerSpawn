@@ -14,6 +14,7 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
 import java.util.List;
@@ -22,8 +23,13 @@ import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
 public class RSS_SpawnControlListeners implements Listener {
 
-    // When a player joins the server
-    // TODO: Rename variables and add comments
+    private final RandomServerSpawn plugin;
+
+    public RSS_SpawnControlListeners (RandomServerSpawn plugin) {
+        this.plugin = plugin;
+    }
+
+    // When a player joins the server, sets their default spawn if they joined for the first time
     @EventHandler
     public void onPlayerJoin(AsyncPlayerSpawnLocationEvent event) {
 
@@ -32,12 +38,9 @@ public class RSS_SpawnControlListeners implements Listener {
 
         if (!playerDataList.isEmpty()) {
             for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
-                Bukkit.getServer().getConsoleSender().sendMessage("Checking database ID: [" + currentPlayerData.playerDataID + "] against current Player ID: [" + playerID + "]");
 
                 if (currentPlayerData.playerDataID != null && currentPlayerData.playerDataID.equals(playerID)) {
                     playerFound = true;
-
-                    Bukkit.getServer().getConsoleSender().sendMessage("OLD PLAYER!");
 
                     if (event.isNewPlayer()) {
                         safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
@@ -49,7 +52,6 @@ public class RSS_SpawnControlListeners implements Listener {
         }
 
         if (!playerFound) {
-            // Run code for first-time join here
 
             functions.generateXYSpawnCoords();
             functions.findOriginSpawn();
@@ -57,12 +59,19 @@ public class RSS_SpawnControlListeners implements Listener {
             safeBlockLocation = new Location(serverWorld, x, y + 1, z);
             event.setSpawnLocation(safeBlockLocation);
 
-            databaseManager.addPlayerData();
-
-            Bukkit.getServer().getConsoleSender().sendMessage("NEW PLAYER!");
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> databaseManager.addPlayerData());
         }
     }
 
+    // Sends the player a message when they join for the first time
+    @EventHandler
+    public void onPlayerFirstJoin(PlayerJoinEvent event) {
+        if (!event.getPlayer().hasPlayedBefore())
+            event.getPlayer().sendMessage("Your have been spawned at a random location. You will spawn here by default when you do not have a bed or respawn anchor.");
+
+    }
+
+    // Respawns the player at their default spawn if they do not have a valid bed or respawn anchor
     @EventHandler
     public void onPlayerRespawn(PlayerRespawnEvent event) {
         if (!event.isBedSpawn() && !event.isAnchorSpawn()) {
@@ -76,6 +85,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
+    // Spawns the player at their default spawn when they leave The End if they do not have a valid bed or respawn anchor
     @EventHandler
     public void onPlayerLeaveEnd(PlayerChangedWorldEvent event) {
         World worldLeft = event.getFrom();
@@ -91,6 +101,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
+    // If a block is destroyed by a player in the protected spawn, cancel it
     @EventHandler
     public void onBlockDestroyedInSpawn(BlockBreakEvent event) {
         for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
@@ -110,6 +121,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
+    // If a block is placed by a player in the protected spawn, cancel it
     @EventHandler
     public void onBlockPlacedInSpawn(BlockPlaceEvent event) {
         for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
@@ -129,6 +141,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
+    // If a block is changed by an entity in the protected spawn, cancel it
     @EventHandler
     public void onEntityChangeBlock(EntityChangeBlockEvent event) {
         for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
@@ -147,6 +160,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
+    // If a block is destroyed by an explosion in the protected spawn, cancel it
     @EventHandler
     public void onExplosionChangeBlock(EntityExplodeEvent event) {
         List<Block> blockList = event.blockList();
@@ -166,7 +180,7 @@ public class RSS_SpawnControlListeners implements Listener {
         });
     }
 
-    // TODO: Create event listeners using BlockPistonExtendEvent and BlockPistonExtractEvent using the same looping logic for a list of affected blocks that the explosion listener uses to prevent piston greifing
+    // If a block is moved by a piston in the protected spawn, cancel it
     @EventHandler
     public void onPistonPush(BlockPistonExtendEvent event) {
         List<Block> blockList = event.getBlocks();
@@ -188,6 +202,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
+    // If a block is moved by a piston in the protected spawn, cancel it
     @EventHandler
     public void onPistonPull(BlockPistonRetractEvent event) {
         List<Block> blockList = event.getBlocks();

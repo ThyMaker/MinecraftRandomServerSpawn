@@ -10,9 +10,9 @@ import java.util.logging.Logger;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
-// TODO: Rename variables and add comments
 public class RSS_DatabaseManager {
 
+    // Variables used to read and write data to the db file
     public DataSource dataSource;
     public Logger logger;
 
@@ -21,6 +21,7 @@ public class RSS_DatabaseManager {
         this.logger = logger;
     }
 
+    // Create the tables in the db file
     public void createPlayerTables() {
         final String sql = "CREATE TABLE IF NOT EXISTS players (uuid BINARY(16), x INT, y INT, z INT);";
 
@@ -37,7 +38,7 @@ public class RSS_DatabaseManager {
         return dataSource.getConnection();
     }
 
-    // TODO: Add comments and better variable names
+    // Adds data to the db file
     public synchronized void addPlayerData() {
 
         boolean exists = playerDataList.stream()
@@ -66,6 +67,7 @@ public class RSS_DatabaseManager {
         }
     }
 
+    // Gets the data from the db file
     public void getPlayerData() {
         final String sql = "select * from players WHERE EXISTS (SELECT 1 FROM players);";
 
@@ -105,8 +107,7 @@ public class RSS_DatabaseManager {
         }
     }
 
-
-    // TODO: Create a method that writes information to the database asynchronously
+    // Player data class 
     static class PlayerData {
         UUID playerDataID;
 
