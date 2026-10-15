@@ -1,0 +1,9 @@
+name: RandomServerSpawn
+# The version placeholder below is filled in at build time by processResources in build.gradle.kts, using the Gradle project version (gradle.properties). Why: the version used to be hard-coded here, so the expand step did nothing and the two could drift apart.
+version: '${version}'
+
+main: com.github.thymaker.randomServerSpawn.RandomServerSpawn
+author: Thy Maker
+
+api-version: '26.2'
+load: POSTWORLD
