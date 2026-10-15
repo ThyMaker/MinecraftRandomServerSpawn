@@ -1,8 +1,0 @@
-name: RandomServerSpawn
-version: '1.0'
-
-main: com.github.thymaker.randomServerSpawn.RandomServerSpawn
-author: Thy Maker
-
-api-version: '26.2'
-load: POSTWORLD
