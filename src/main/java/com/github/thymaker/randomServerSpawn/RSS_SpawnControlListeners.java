@@ -18,6 +18,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
 import java.util.List;
+import java.util.UUID;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -33,21 +34,19 @@ public class RSS_SpawnControlListeners implements Listener {
     @EventHandler
     public void onPlayerJoin(AsyncPlayerSpawnLocationEvent event) {
 
-        boolean playerFound = false;
-        playerID = event.getConnection().getProfile().getId();
+        // B2: read the id into a local once; the static playerID is still set below because addPlayerData() reads it (removed in B3).
+        final UUID joinId = event.getConnection().getProfile().getId();
+        playerID = joinId;
 
-        if (!playerDataList.isEmpty()) {
-            for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
+        // B2: direct lookup in the concurrent spawnMap replaces the loop over the list (bug #4). get() throws NullPointerException for a null key, so a missing profile id is treated as not found, which is what the old loop did because it never matched a null id. The full null-id guard arrives in B4.
+        final RSS_DatabaseManager.PlayerData savedSpawn = (joinId == null) ? null : spawnMap.get(joinId);
+        final boolean playerFound = savedSpawn != null;
 
-                if (currentPlayerData.playerDataID != null && currentPlayerData.playerDataID.equals(playerID)) {
-                    playerFound = true;
+        if (playerFound) {
 
-                    if (event.isNewPlayer()) {
-                        safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
-                        event.setSpawnLocation(safeBlockLocation);
-                    }
-                    break;
-                }
+            if (event.isNewPlayer()) {
+                // B2: placed through toLocation() so a saved spawn is the same block centre as every respawn.
+                event.setSpawnLocation(functions.toLocation(savedSpawn));
             }
         }
 
@@ -56,8 +55,8 @@ public class RSS_SpawnControlListeners implements Listener {
             functions.generateXYSpawnCoords();
             functions.findOriginSpawn();
 
-            safeBlockLocation = new Location(serverWorld, x, y + 1, z);
-            event.setSpawnLocation(safeBlockLocation);
+            // B2: build the same floored entry that addPlayerData() will save and place the player through toLocation(), so the first join lands on the same block centre as every later respawn (bug #12). It no longer assigns the shared safeBlockLocation static, and toLocation() returns a fresh Location, so a later search cannot change the one handed to the event.
+            event.setSpawnLocation(functions.toLocation(RSS_DatabaseManager.PlayerData.floored(joinId, x, y, z)));
 
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> databaseManager.addPlayerData());
         }
@@ -75,10 +74,10 @@ public class RSS_SpawnControlListeners implements Listener {
     @EventHandler
     public void onPlayerRespawn(PlayerRespawnEvent event) {
         if (!event.isBedSpawn() && !event.isAnchorSpawn()) {
-            for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
-                safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
+            // B2: loop over the concurrent spawnMap. Bug #1 is deliberately still here: there is no comparison with the respawning player's UUID, so the first entry is used for everyone. B4 replaces this with a lookup by UUID. Until then the first entry is whichever the map yields first, not the first registered player.
+            for (RSS_DatabaseManager.PlayerData currentPlayerData : spawnMap.values()) {
                 {
-                    event.setRespawnLocation(safeBlockLocation);
+                    event.setRespawnLocation(functions.toLocation(currentPlayerData));
                     break;
                 }
             }
@@ -91,10 +90,11 @@ public class RSS_SpawnControlListeners implements Listener {
         World worldLeft = event.getFrom();
 
         if (worldLeft.getEnvironment() == World.Environment.THE_END) {
-            for (RSS_DatabaseManager.PlayerData currentPlayerData : playerDataList) {
-                safeBlockLocation = new Location(serverWorld, currentPlayerData.playerDataX, currentPlayerData.playerDataY + 1, currentPlayerData.playerDataZ);
-                if (event.getPlayer().getRespawnLocation() == safeBlockLocation) {
-                    event.getPlayer().teleportAsync(safeBlockLocation);
+            // B2: loop over the concurrent spawnMap and build the Location through toLocation(). It is a local variable now instead of the shared safeBlockLocation static. The reference comparison below is still never true (review item #21); the whole handler is deleted in B4.
+            for (RSS_DatabaseManager.PlayerData currentPlayerData : spawnMap.values()) {
+                Location spawnSpot = functions.toLocation(currentPlayerData);
+                if (event.getPlayer().getRespawnLocation() == spawnSpot) {
+                    event.getPlayer().teleportAsync(spawnSpot);
                     break;
                 }
             }
@@ -104,8 +104,9 @@ public class RSS_SpawnControlListeners implements Listener {
     // If a block is destroyed by a player in the protected spawn, cancel it
     @EventHandler
     public void onBlockDestroyedInSpawn(BlockBreakEvent event) {
-        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
+        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
             Location blockLocation = event.getBlock().getLocation();
 
             int spawnProtectionRadius = 16;
@@ -124,8 +125,9 @@ public class RSS_SpawnControlListeners implements Listener {
     // If a block is placed by a player in the protected spawn, cancel it
     @EventHandler
     public void onBlockPlacedInSpawn(BlockPlaceEvent event) {
-        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
+        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
             Location blockLocation = event.getBlock().getLocation();
 
             int spawnProtectionRadius = 16;
@@ -144,8 +146,9 @@ public class RSS_SpawnControlListeners implements Listener {
     // If a block is changed by an entity in the protected spawn, cancel it
     @EventHandler
     public void onEntityChangeBlock(EntityChangeBlockEvent event) {
-        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
+        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
             Location blockLocation = event.getBlock().getLocation();
 
             int spawnProtectionRadius = 16;
@@ -165,8 +168,9 @@ public class RSS_SpawnControlListeners implements Listener {
     public void onExplosionChangeBlock(EntityExplodeEvent event) {
         List<Block> blockList = event.blockList();
         blockList.removeIf(explodedBlock -> {
-            for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
-                Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+            // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
+            for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
+                Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
 
                 int spawnProtectionRadius = 16;
 
@@ -184,9 +188,10 @@ public class RSS_SpawnControlListeners implements Listener {
     @EventHandler
     public void onPistonPush(BlockPistonExtendEvent event) {
         List<Block> blockList = event.getBlocks();
+        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
         outerLoop:
-        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
 
             for (Block pistonBlock : blockList) {
                 int spawnProtectionRadius = 16;
@@ -206,9 +211,10 @@ public class RSS_SpawnControlListeners implements Listener {
     @EventHandler
     public void onPistonPull(BlockPistonRetractEvent event) {
         List<Block> blockList = event.getBlocks();
+        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
         outerLoop:
-        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
 
             for (Block pistonBlock : blockList) {
                 int spawnProtectionRadius = 16;

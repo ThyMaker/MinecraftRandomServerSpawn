@@ -85,8 +85,9 @@ public class RSS_SpawnFunctions {
 
     // Returns true or false if spawn that was found exists to another player or not
     public boolean isNotExistingSpawn() {
-        for (RSS_DatabaseManager.PlayerData playerCoords : playerDataList) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.playerDataX, playerCoords.playerDataY, playerCoords.playerDataZ);
+        // B2: read the concurrent spawnMap (bug #4) instead of the plain list. This runs on the async login thread while other threads add entries, which a fail-fast ArrayList iterator could not survive. x(), y() and z() are the record accessors of the saved block.
+        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
+            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
             Location blockLocation = new Location(serverWorld, x, y, z);
 
             int spawnProtectionRadius = 16;
@@ -99,5 +100,12 @@ public class RSS_SpawnFunctions {
 
         }
         return true;
+    }
+
+    // Builds the Location a player is placed at for a saved spawn: on first join, on every respawn without a bed or anchor, and after a restart
+    // B2: one shared builder, so a spawn is the same block centre everywhere. x and z get +0.5 because the saved ints are block corners, and a player standing on a corner overlaps two columns. y is the saved y plus 1, exactly as the old call sites computed it (the meaning of the saved y changes in B5, not here).
+    // B2: it returns a new Location on every call, so nothing else holds a reference that another thread could change with set().
+    public Location toLocation(RSS_DatabaseManager.PlayerData d) {
+        return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
     }
 }
