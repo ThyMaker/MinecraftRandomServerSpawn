@@ -34,9 +34,8 @@ public class RSS_SpawnControlListeners implements Listener {
     @EventHandler
     public void onPlayerJoin(AsyncPlayerSpawnLocationEvent event) {
 
-        // B2: read the id into a local once; the static playerID is still set below because addPlayerData() reads it (removed in B3).
+        // B3: the static playerID is gone (bug #3). The id stays a local; the entry that gets saved is built from it below and handed to the async task, so no shared field carries it between this handler and the save.
         final UUID joinId = event.getConnection().getProfile().getId();
-        playerID = joinId;
 
         // B2: direct lookup in the concurrent spawnMap replaces the loop over the list (bug #4). get() throws NullPointerException for a null key, so a missing profile id is treated as not found, which is what the old loop did because it never matched a null id. The full null-id guard arrives in B4.
         final RSS_DatabaseManager.PlayerData savedSpawn = (joinId == null) ? null : spawnMap.get(joinId);
@@ -52,13 +51,15 @@ public class RSS_SpawnControlListeners implements Listener {
 
         if (!playerFound) {
 
-            functions.generateXYSpawnCoords();
-            functions.findOriginSpawn();
+            // B3: findOriginSpawn() now draws its own first x and z and returns the result as a local SpawnPos, so the separate generateXYSpawnCoords() call that used to sit here is gone and no static is written (bug #3).
+            final RSS_SpawnFunctions.SpawnPos foundPos = functions.findOriginSpawn();
 
-            // B2: build the same floored entry that addPlayerData() will save and place the player through toLocation(), so the first join lands on the same block centre as every later respawn (bug #12). It no longer assigns the shared safeBlockLocation static, and toLocation() returns a fresh Location, so a later search cannot change the one handed to the event.
-            event.setSpawnLocation(functions.toLocation(RSS_DatabaseManager.PlayerData.floored(joinId, x, y, z)));
+            // B3: build the entry once. This one object places the player (toLocation: block centre, y+1, as in B2) and is also the one saved below, so the first join, the db row and every later respawn still agree (bug #12). A null joinId is allowed through here exactly as before: addPlayerData skips it with a warning, and B4 adds the proper guard in this handler.
+            final RSS_DatabaseManager.PlayerData newData = new RSS_DatabaseManager.PlayerData(joinId, foundPos.x(), foundPos.y(), foundPos.z());
+            event.setSpawnLocation(functions.toLocation(newData));
 
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> databaseManager.addPlayerData());
+            // B3: the async task carries its own entry (bug #3). Before, it read the shared statics when it finally ran, about one tick later, so a second new player joining in that window overwrote them and the first player was never saved. It is still a Bukkit async task here; S2 replaces it with the plugin's own writer thread.
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> databaseManager.addPlayerData(newData));
         }
     }
 

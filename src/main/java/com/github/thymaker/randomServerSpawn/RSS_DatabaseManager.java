@@ -38,19 +38,14 @@ public class RSS_DatabaseManager {
     }
 
     // Adds data to the db file
-    public synchronized void addPlayerData() {
+    // B3: takes the finished PlayerData as an argument (bug #3). It used to read the shared statics playerID, x, y and z when this async task finally ran, about one tick after the join handler. A second new player joining in that window overwrote them, so both tasks saw the second player's id and the first player was never saved. The join handler now builds the entry once and each task carries its own, so the row and the map entry come from the object the caller already placed the player with.
+    public synchronized void addPlayerData(PlayerData data) {
 
-        // B2: copy the shared scratch id into a local once. It is still a static written by the join handler (removed in B3), so reading it once keeps the null check and every later use on the same value.
-        final UUID idNow = playerID;
-
-        // B2: a ConcurrentHashMap cannot hold a null key (containsKey and put throw NullPointerException), and a row with a NULL uuid could never be matched to a player anyway. A missing profile id is therefore logged and skipped instead of saved. The full null-id guard in the join handler arrives in B4.
-        if (idNow == null) {
+        // B3: a ConcurrentHashMap cannot hold a null key (containsKey and put throw NullPointerException), and a row with a NULL uuid could never be matched to a player anyway. A missing profile id is therefore logged and skipped instead of saved, exactly as in B2, now read from the argument instead of the static. The full null-id guard in the join handler arrives in B4.
+        if (data.id() == null) {
             logger.warning("Skipped saving a spawn because the player has no profile id.");
             return;
         }
-
-        // B2: build the entry once and floor x, y and z here, the single point where the shared doubles become ints. The db row and the map entry below are both taken from this one object, so they can never differ after a restart (bug #12). Before, the db got (int) truncated values while memory kept the raw doubles.
-        final PlayerData data = PlayerData.floored(idNow, x, y, z);
 
         // B2: ask the map directly instead of streaming over a list.
         if (spawnMap.containsKey(data.id())) {
@@ -127,11 +122,6 @@ public class RSS_DatabaseManager {
 
     // Player data record
     // B2: replaces the old mutable class (package-private, double fields) with an immutable record of whole block ints. An immutable entry can be shared between threads with no copying or locking, and its equals compares the same ints that are stored in the db.
-    public record PlayerData(UUID id, int x, int y, int z) {
-
-        // B2: the only place a double position becomes a block position. Math.floor is used instead of an (int) cast, which truncates toward zero, so for negative coordinates the saved block is the one the position is really inside: -10.5 becomes -11, not -10.
-        public static PlayerData floored(UUID id, double x, double y, double z) {
-            return new PlayerData(id, (int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
-        }
-    }
+    // B3: PlayerData.floored(UUID, double, double, double) was deleted because it had no caller left. The search now returns whole block ints (RSS_SpawnFunctions.SpawnPos, floored once with Math.floor where the search ends), so nothing converts doubles to ints here any more. The floor-instead-of-truncate reason that was documented on it now lives on findOriginSpawn.
+    public record PlayerData(UUID id, int x, int y, int z) {}
 }

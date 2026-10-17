@@ -10,25 +10,36 @@ import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
 public class RSS_SpawnFunctions {
 
+    // The result of a spawn search: the whole block (ints) the search ended on
+    // B3: new record (bug #3). A search used to leave its answer in the shared statics x, y and z, where any other search could overwrite it before the caller read it. It now returns the answer instead. The ints are the Math.floor of the final doubles, the same flooring PlayerData.floored did in B2, so the saved block, the db row and the spawn Location are exactly what they were. A record is immutable, so it is safe to hand between threads.
+    public record SpawnPos(int x, int y, int z) {}
+
     // Generates random x and z coordinates within the world border
-    public void generateXYSpawnCoords() {
-        x = worldMinX + Math.random() * ((worldMaxX - worldMinX) + 1);
-        z = worldMinZ + Math.random() * ((worldMaxZ - worldMinZ) + 1);
+    // B3: returns {x, z} instead of writing the shared statics x and z (bug #3), so each search owns its coordinates. The name and the formula are unchanged on purpose: B5 renames it and replaces the generator.
+    public double[] generateXYSpawnCoords() {
+        double newX = worldMinX + Math.random() * ((worldMaxX - worldMinX) + 1);
+        double newZ = worldMinZ + Math.random() * ((worldMaxZ - worldMinZ) + 1);
+        return new double[]{newX, newZ};
     }
 
     // Checks all blocks at the X and Z coords if they are safe to spawn, saving the highest possible block at the Y axis
-    public void findOriginSpawn() {
+    // B3: x, y and z are local variables now and the answer is returned as a SpawnPos (bug #3), so two searches can never read each other's coordinates. It also draws its own first x and z: the join handler used to call generateXYSpawnCoords() just before this method, and that call is gone, but the draws are the same two in the same order (x then z), so seeded results are identical.
+    // B3: the loop below is deliberately untouched, so the known search bugs (#8 no attempt cap, #9 the overlap check never rejects, #10 y is one too high, #11 truncation on negative coordinates) behave exactly as before until B5 and B6 fix them. This chunk only moves state.
+    public SpawnPos findOriginSpawn() {
         // Variables for determining spawn
         boolean safeBlockFound = false;
-        y = 63;
+        double[] startCoords = generateXYSpawnCoords();
+        double x = startCoords[0];
+        double z = startCoords[1];
+        double y = 63;
         double prevSafeYCoord = Integer.MIN_VALUE;
 
         do {
-            if (isSafeBlock() && isSafeBiome() && y > prevSafeYCoord) {
-                if (checkForAir()) {
+            if (isSafeBlock(x, y, z) && isSafeBiome(x, y, z) && y > prevSafeYCoord) {
+                if (checkForAir(x, y, z)) {
                     prevSafeYCoord = y;
 
-                    if (isNotExistingSpawn())
+                    if (isNotExistingSpawn(x, y, z))
                         safeBlockFound = true;
                 }
             }
@@ -36,16 +47,23 @@ public class RSS_SpawnFunctions {
                 y = 63;
                 prevSafeYCoord = Integer.MIN_VALUE;
 
-                generateXYSpawnCoords();
+                // B3: both new coordinates come from one call, the same two draws in the same order as before.
+                double[] newCoords = generateXYSpawnCoords();
+                x = newCoords[0];
+                z = newCoords[1];
             } else if (y < 256)
                 y++;
         } while (!safeBlockFound && prevSafeYCoord == Integer.MIN_VALUE);
+
+        // B3: floor (not truncate) once here, where the doubles become the block ints that are saved and spawned at, so the db row and the memory entry can never differ (bug #12, closed in B2). For negative coordinates (int) would round toward zero, so -10.5 would become -10 while the player stands in block -11.
+        return new SpawnPos((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
     }
 
     // Takes in a list of determined safe blocks and a block to compare to and returns true or false if they are the same
-    public boolean isSafeBlock() {
+    // B3: the coordinates are arguments and the block read is a local variable instead of the shared statics x, y, z and foundBlock (bug #3). The (int) casts are unchanged on purpose (bug #11 is fixed in B5).
+    public boolean isSafeBlock(double x, double y, double z) {
 
-        foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
+        Material foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
 
         boolean isWaterLogged = false;
         Block foundBlockData = serverWorld.getBlockAt((int) x, (int) y, (int) z);
@@ -62,9 +80,10 @@ public class RSS_SpawnFunctions {
     }
 
     // Takes in a list of determined safe biomes and a block's biome to compare to and returns true or false if they are the same
-    public boolean isSafeBiome() {
+    // B3: the coordinates are arguments and the biome read is a local variable instead of the shared statics x, y, z and foundBiome (bug #3). The (int) casts are unchanged on purpose (bug #11 is fixed in B5).
+    public boolean isSafeBiome(double x, double y, double z) {
 
-        foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
+        Biome foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
 
         for (Biome safeBiome : safeBiomes)
             if (foundBiome == safeBiome)
@@ -74,17 +93,17 @@ public class RSS_SpawnFunctions {
     }
 
     // Returns true or false if the blocks above the coordinate are "safe" or not
-    public boolean checkForAir() {
-        safeBlockLocation.set(x, y, z);
+    // B3: takes the coordinates as arguments and builds its two Locations as local variables instead of calling set() on the shared safeBlockLocation, safeBlockLocationPlueOne and safeBlockLocationPlueTwo (bug #3). Those shared objects were mutated by every search, so one search could change the Location another was about to read. getBlockAt(Location) floors the coordinates exactly as before, so the blocks checked are the same two (y+1 and y+2). The unused base Location (safeBlockLocation) was only ever set here and is gone.
+    public boolean checkForAir(double x, double y, double z) {
+        Location aboveOne = new Location(serverWorld, x, y + 1, z);
+        Location aboveTwo = new Location(serverWorld, x, y + 2, z);
 
-        safeBlockLocationPlueOne.set(x, y + 1, z);
-        safeBlockLocationPlueTwo.set(x, y + 2, z);
-
-        return serverWorld.getBlockAt(safeBlockLocationPlueOne).getType() == Material.AIR && serverWorld.getBlockAt(safeBlockLocationPlueTwo).getType() == Material.AIR;
+        return serverWorld.getBlockAt(aboveOne).getType() == Material.AIR && serverWorld.getBlockAt(aboveTwo).getType() == Material.AIR;
     }
 
     // Returns true or false if spawn that was found exists to another player or not
-    public boolean isNotExistingSpawn() {
+    // B3: the candidate coordinates are arguments instead of the shared statics x, y and z (bug #3). The comparison itself is unchanged (the overlap check still never rejects, bug #9, fixed in B6).
+    public boolean isNotExistingSpawn(double x, double y, double z) {
         // B2: read the concurrent spawnMap (bug #4) instead of the plain list. This runs on the async login thread while other threads add entries, which a fail-fast ArrayList iterator could not survive. x(), y() and z() are the record accessors of the saved block.
         for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
             Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());

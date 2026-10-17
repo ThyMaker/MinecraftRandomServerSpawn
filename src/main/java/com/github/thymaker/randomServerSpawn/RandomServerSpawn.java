@@ -2,7 +2,6 @@ package com.github.thymaker.randomServerSpawn;
 
 import com.zaxxer.hikari.HikariDataSource;
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Biome;
@@ -24,30 +23,14 @@ public final class RandomServerSpawn extends JavaPlugin {
     public static double worldMinZ;
     public static double worldMaxZ;
 
-    // Variables for X, Y, and X, coords
-    public static double x;
-    public static double y;
-    public static double z;
-
-    // Stored values for a "safe" block's location
-    public static Location safeBlockLocation;
-    public static Location safeBlockLocationPlueOne;
-    public static Location safeBlockLocationPlueTwo;
+    // B3: deleted the shared scratch statics x, y, z, safeBlockLocation, safeBlockLocationPlueOne, safeBlockLocationPlueTwo, foundBlock, foundBiome and playerID (bug #3). Every search and every async save wrote and read them, so two new players joining in the same tick could overwrite each other's coordinates and id: the first player was never saved (confirmed in the review simulation) and, if two join handlers ever overlap, a search could walk another player's column. The search now keeps its values in local variables and returns them, and the save receives its own PlayerData (see RSS_SpawnFunctions and RSS_DatabaseManager).
+    // B3: the import of org.bukkit.Location was removed with them because nothing else in this file uses it.
 
     // List of predefined materials that are safe
     public static Material[] safeBlocks = {Material.GRASS_BLOCK};
 
-    // Variable for saving the block found at a coordinate
-    public static Material foundBlock;
-
     // List of predefined biomes that are safe
     public static Biome[] safeBiomes = {Biome.PLAINS, Biome.FOREST, Biome.DARK_FOREST, Biome.TAIGA, Biome.JUNGLE, Biome.SAVANNA};
-
-    // Variable for saving the biome found at a coordinate
-    public static Biome foundBiome;
-
-    // Unique Player ID variable
-    public static UUID playerID;
 
     // Variables of classes
     public static RSS_SpawnFunctions functions = new RSS_SpawnFunctions();
@@ -86,21 +69,7 @@ public final class RandomServerSpawn extends JavaPlugin {
         worldMinZ = serverWorld.getWorldBorder().getCenter().getZ() - worldRadius;
         worldMaxZ = serverWorld.getWorldBorder().getCenter().getZ() + worldRadius;
 
-        // Defaults to server spawn
-        x = serverWorld.getSpawnLocation().getX();
-        y = serverWorld.getSpawnLocation().getY();
-        z = serverWorld.getSpawnLocation().getZ();
-
-        // Stored values for a "safe" block's location
-        safeBlockLocation = new Location(serverWorld, x, y, z);
-        safeBlockLocationPlueOne = new Location(serverWorld, x, y + 1, z);
-        safeBlockLocationPlueTwo = new Location(serverWorld, x, y + 2, z);
-
-        // Defaults to the world spawn's block
-        foundBlock = serverWorld.getType((int) x, (int) y, (int) z);
-
-        // Variable for saving the biome found at a coordinate
-        foundBiome = serverWorld.getBiome((int) x, (int) y, (int) z);
+        // B3: removed the startup setup of the deleted statics (the world-spawn defaults for x, y and z, the three safe-block Locations, foundBlock and foundBiome). Nothing reads them any more, because every search now starts from its own random coordinates and keeps its own locals (bug #3).
 
         // Creates database file
         databaseManager = new RSS_DatabaseManager(this.playerDataSource, getLogger());
