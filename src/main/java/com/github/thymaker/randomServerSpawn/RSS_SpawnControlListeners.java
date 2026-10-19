@@ -1,9 +1,8 @@
 package com.github.thymaker.randomServerSpawn;
 
+// B4: imports changed with the code. Bukkit (the scheduler call moved into RSS_SpawnFunctions.assignSpawn), World and PlayerChangedWorldEvent (only the deleted onPlayerLeaveEnd used them) are removed. PlayerQuitEvent (the new quit handler) and ConcurrentHashMap (movedIds) are added.
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -13,94 +12,97 @@ import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
-import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
 public class RSS_SpawnControlListeners implements Listener {
 
+    // B4: no listener uses this field any more, because the async save moved into RSS_SpawnFunctions.assignSpawn. It is kept because the constructor is called from RandomServerSpawn, which this task does not change.
     private final RandomServerSpawn plugin;
+
+    // Which message a moved player gets when they join (decision D7)
+    // B4: SPAWN is used from this task on. BORDER is only used from B12 (a temporary landing after a world border change), and is declared now so the enum does not change shape later.
+    private enum MoveKind { SPAWN, BORDER }
+
+    // Players whose spawn location was set at the spawn event and who have not joined yet, with the message they are owed
+    // B4: new. The spawn event runs on the async login thread and the join event on the main thread, so this is a ConcurrentHashMap. An entry is written when a random spawn is applied and removed by the join event (which sends the message), by the quit event, or by the same player's next spawn event, so it cannot outlive a session by more than one aborted join.
+    private final ConcurrentHashMap<UUID, MoveKind> movedIds = new ConcurrentHashMap<>();
 
     public RSS_SpawnControlListeners (RandomServerSpawn plugin) {
         this.plugin = plugin;
     }
 
-    // When a player joins the server, sets their default spawn if they joined for the first time
+    // When a player joins the server, makes sure they have a saved spawn, and moves them to it if they are joining for the first time
+    // B4: rewritten (bugs #2 and #20, decisions D3 and D7). This runs on the async login thread, so it only touches thread-safe state: spawnMap, movedIds, assignSpawn (one lock) and the event itself.
     @EventHandler
     public void onPlayerJoin(AsyncPlayerSpawnLocationEvent event) {
 
-        // B3: the static playerID is gone (bug #3). The id stays a local; the entry that gets saved is built from it below and handed to the async task, so no shared field carries it between this handler and the save.
+        // B4: the profile id can be null. A ConcurrentHashMap rejects a null key and a row with a null uuid could never be matched to a player, so nothing is searched, saved or marked for such a player and the event's default location is left alone.
         final UUID joinId = event.getConnection().getProfile().getId();
+        if (joinId == null)
+            return;
 
-        // B2: direct lookup in the concurrent spawnMap replaces the loop over the list (bug #4). get() throws NullPointerException for a null key, so a missing profile id is treated as not found, which is what the old loop did because it never matched a null id. The full null-id guard arrives in B4.
-        final RSS_DatabaseManager.PlayerData savedSpawn = (joinId == null) ? null : spawnMap.get(joinId);
-        final boolean playerFound = savedSpawn != null;
+        // B4: forget any mark an earlier, aborted join left for this UUID (the player disconnected before the join event, or this event fires a second time on reconfiguration). A mark is only put back below, when a spawn is applied now, so a stale one can never produce a message later.
+        movedIds.remove(joinId);
 
-        if (playerFound) {
+        // B4: lock-free fast path. A returning player who already has an entry must never wait on the registration lock, which another player's slow search may be holding.
+        RSS_DatabaseManager.PlayerData entry = spawnMap.get(joinId);
 
-            if (event.isNewPlayer()) {
-                // B2: placed through toLocation() so a saved spawn is the same block centre as every respawn.
-                event.setSpawnLocation(functions.toLocation(savedSpawn));
-            }
-        }
+        // B4: no entry yet (D3): find one, register it in memory and queue the row. assignSpawn re-checks under its lock, so two events for one UUID, or two different new players, give exactly one registration each.
+        if (entry == null)
+            entry = functions.assignSpawn(joinId);
 
-        if (!playerFound) {
+        // B4: assignSpawn returns null from B6 on, when no safe spot was found. Nothing was saved then, so leave the default location alone and the next join tries again.
+        if (entry == null)
+            return;
 
-            // B3: findOriginSpawn() now draws its own first x and z and returns the result as a local SpawnPos, so the separate generateXYSpawnCoords() call that used to sit here is gone and no static is written (bug #3).
-            final RSS_SpawnFunctions.SpawnPos foundPos = functions.findOriginSpawn();
+        // B4: only a new player is moved to the spawn (bug #2: the old code moved a returning player who simply had no row, away from their logout position). A returning player keeps their location and the entry just becomes their respawn point when they have no bed. B12 adds the rule for logout positions outside the world border.
+        if (event.isNewPlayer()) {
+            // B2: placed through toLocation() so a saved spawn is the same block centre as every respawn.
+            event.setSpawnLocation(functions.toLocation(entry));
 
-            // B3: build the entry once. This one object places the player (toLocation: block centre, y+1, as in B2) and is also the one saved below, so the first join, the db row and every later respawn still agree (bug #12). A null joinId is allowed through here exactly as before: addPlayerData skips it with a warning, and B4 adds the proper guard in this handler.
-            final RSS_DatabaseManager.PlayerData newData = new RSS_DatabaseManager.PlayerData(joinId, foundPos.x(), foundPos.y(), foundPos.z());
-            event.setSpawnLocation(functions.toLocation(newData));
-
-            // B3: the async task carries its own entry (bug #3). Before, it read the shared statics when it finally ran, about one tick later, so a second new player joining in that window overwrote them and the first player was never saved. It is still a Bukkit async task here; S2 replaces it with the plugin's own writer thread.
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> databaseManager.addPlayerData(newData));
+            // B4: remember that this player was moved, so the join event can tell them. Put after setSpawnLocation, so a mark exists only when a spawn was really applied.
+            movedIds.put(joinId, MoveKind.SPAWN);
         }
     }
 
-    // Sends the player a message when they join for the first time
+    // Tells the player once, when they join, that a random spawn was applied to them
+    // B4: the message is no longer gated on !hasPlayedBefore(). It goes out exactly when the spawn event applied a spawn (movedIds.remove returns the mark once), so it is sent once even if the spawn event fired twice, and never to a player who was not moved. B12 will also move returning players, who have played before. The text comes from msgSpawn, which also fixes the typo "Your have been spawned" (bug #22).
     @EventHandler
     public void onPlayerFirstJoin(PlayerJoinEvent event) {
-        if (!event.getPlayer().hasPlayedBefore())
-            event.getPlayer().sendMessage("Your have been spawned at a random location. You will spawn here by default when you do not have a bed or respawn anchor.");
+        final MoveKind kind = movedIds.remove(event.getPlayer().getUniqueId());
 
+        // B4: BORDER is not produced until B12, which adds its own branch and text here.
+        if (kind == MoveKind.SPAWN)
+            event.getPlayer().sendMessage(RSS_SpawnFunctions.msgSpawn);
     }
 
-    // Respawns the player at their default spawn if they do not have a valid bed or respawn anchor
+    // Clears a leftover mark when a player leaves
+    // B4: new. A player can disconnect between the spawn event and the join event. Clearing the mark here keeps the map from holding it, and the next spawn event for that UUID would clear it anyway.
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        movedIds.remove(event.getPlayer().getUniqueId());
+    }
+
+    // Respawns the player at their own saved spawn if they do not have a valid bed or respawn anchor
+    // B4: looks the respawning player up by UUID (bug #1). The old loop took the first entry in the collection with no UUID comparison, so everybody respawned at the same stranger's spawn. A player with no entry is left alone, so they get the vanilla respawn.
     @EventHandler
     public void onPlayerRespawn(PlayerRespawnEvent event) {
         if (!event.isBedSpawn() && !event.isAnchorSpawn()) {
-            // B2: loop over the concurrent spawnMap. Bug #1 is deliberately still here: there is no comparison with the respawning player's UUID, so the first entry is used for everyone. B4 replaces this with a lookup by UUID. Until then the first entry is whichever the map yields first, not the first registered player.
-            for (RSS_DatabaseManager.PlayerData currentPlayerData : spawnMap.values()) {
-                {
-                    event.setRespawnLocation(functions.toLocation(currentPlayerData));
-                    break;
-                }
-            }
+            final RSS_DatabaseManager.PlayerData ownSpawn = spawnMap.get(event.getPlayer().getUniqueId());
+            if (ownSpawn != null)
+                event.setRespawnLocation(functions.toLocation(ownSpawn));
         }
     }
 
-    // Spawns the player at their default spawn when they leave The End if they do not have a valid bed or respawn anchor
-    @EventHandler
-    public void onPlayerLeaveEnd(PlayerChangedWorldEvent event) {
-        World worldLeft = event.getFrom();
-
-        if (worldLeft.getEnvironment() == World.Environment.THE_END) {
-            // B2: loop over the concurrent spawnMap and build the Location through toLocation(). It is a local variable now instead of the shared safeBlockLocation static. The reference comparison below is still never true (review item #21); the whole handler is deleted in B4.
-            for (RSS_DatabaseManager.PlayerData currentPlayerData : spawnMap.values()) {
-                Location spawnSpot = functions.toLocation(currentPlayerData);
-                if (event.getPlayer().getRespawnLocation() == spawnSpot) {
-                    event.getPlayer().teleportAsync(spawnSpot);
-                    break;
-                }
-            }
-        }
-    }
+    // B4: onPlayerLeaveEnd (PlayerChangedWorldEvent) is deleted (bug #21). It compared the player's respawn location to a freshly built Location with ==, which is never true, so it never did anything, and it was null for a bedless player anyway. Leaving The End already raises PlayerRespawnEvent (reason END_PORTAL), which onPlayerRespawn above handles.
 
     // If a block is destroyed by a player in the protected spawn, cancel it
     @EventHandler

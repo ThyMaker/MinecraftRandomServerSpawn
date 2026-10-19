@@ -1,10 +1,14 @@
 package com.github.thymaker.randomServerSpawn;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Waterlogged;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.util.UUID;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -13,6 +17,15 @@ public class RSS_SpawnFunctions {
     // The result of a spawn search: the whole block (ints) the search ended on
     // B3: new record (bug #3). A search used to leave its answer in the shared statics x, y and z, where any other search could overwrite it before the caller read it. It now returns the answer instead. The ints are the Math.floor of the final doubles, the same flooring PlayerData.floored did in B2, so the saved block, the db row and the spawn Location are exactly what they were. A record is immutable, so it is safe to hand between threads.
     public record SpawnPos(int x, int y, int z) {}
+
+    // The text a player sees when a random spawn was applied to them (the SPAWN text of decision D7, verbatim)
+    // B4: one shared constant, so the listener never repeats a text literal and B12 can add msgBorder (the BORDER text) next to it. Fixes the typo the old literal had ("Your have been spawned", bug #22).
+    public static final String msgSpawn = "You have been spawned at a random location. You will spawn here by default when you do not have a bed or respawn anchor.";
+
+    // The one registration lock: every write to spawnMap for a player who does not have an entry yet happens while holding it
+    // B4: without it, two different new players (or two events for one UUID) could each run a search against the same stale map and each register a spawn (bugs #2 and #20). Holding it across the check, the search and the write makes "does this player have a spawn? if not, find and register one" a single step.
+    // B4: it is private on purpose. The only way in is assignSpawn, so nothing can write spawnMap for a new player without taking it.
+    private final Object lock = new Object();
 
     // Generates random x and z coordinates within the world border
     // B3: returns {x, z} instead of writing the shared statics x and z (bug #3), so each search owns its coordinates. The name and the formula are unchanged on purpose: B5 renames it and replaces the generator.
@@ -126,5 +139,33 @@ public class RSS_SpawnFunctions {
     // B2: it returns a new Location on every call, so nothing else holds a reference that another thread could change with set().
     public Location toLocation(RSS_DatabaseManager.PlayerData d) {
         return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
+    }
+
+    // Returns the player's saved spawn, or finds a new one, registers it in memory and queues it to be saved. Returns the existing entry untouched if there already is one.
+    // B4: new (bugs #2, #20, D3). Registration order is: memory first, then the database, so a second event for the same UUID in the window before the insert finishes already finds the entry and does not search again. The old code wrote memory only after the insert.
+    // B4: the check, the search and putIfAbsent all run while holding the lock, so two different new players are searched one after the other, and exactly one registration and one persist call happen per UUID.
+    // B4: interim limits that later tasks remove. The search runs on the login thread inside the lock (S4 moves world work to the main thread and the lock then only guards the registration). findOriginSpawn still has no attempt cap (B6), so a world with no safe spot still hangs the search, and with the lock now holds back other new players too.
+    // B4: never call this with a null id (the join handler returns before it) and never from the main thread, because the search can take long.
+    public RSS_DatabaseManager.PlayerData assignSpawn(UUID id) {
+        synchronized (lock) {
+            // Another thread may have registered this player while this one waited for the lock, so check again inside it.
+            final RSS_DatabaseManager.PlayerData existing = spawnMap.get(id);
+            if (existing != null)
+                return existing;
+
+            // One search, locals only (B3), returned as whole blocks.
+            final SpawnPos foundPos = findOriginSpawn();
+            final RSS_DatabaseManager.PlayerData fresh = new RSS_DatabaseManager.PlayerData(id, foundPos.x(), foundPos.y(), foundPos.z());
+
+            // Memory first. putIfAbsent never overwrites, so even if something wrote the entry without taking the lock, the existing entry wins and nothing is persisted twice.
+            final RSS_DatabaseManager.PlayerData prior = spawnMap.putIfAbsent(id, fresh);
+            if (prior != null)
+                return prior;
+
+            // Then persist, on a Bukkit async task as before (JDBC must stay off the main thread). It carries its own entry (B3). Scheduling never blocks, so doing it inside the lock is safe. S2 replaces it with the plugin's own writer thread and keeps it inside this same lock hold.
+            // B4: RSS_SpawnFunctions holds no plugin reference and RandomServerSpawn is not changed by this task, so the plugin comes from JavaPlugin.getPlugin. It is the one enabled instance.
+            Bukkit.getScheduler().runTaskAsynchronously(JavaPlugin.getPlugin(RandomServerSpawn.class), () -> databaseManager.addPlayerData(fresh));
+            return fresh;
+        }
     }
 }

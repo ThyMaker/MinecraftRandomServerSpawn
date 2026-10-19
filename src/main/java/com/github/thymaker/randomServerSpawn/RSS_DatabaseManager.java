@@ -38,19 +38,18 @@ public class RSS_DatabaseManager {
     }
 
     // Adds data to the db file
+    // B4: persist-only. The entry is already in spawnMap by the time this runs (RSS_SpawnFunctions.assignSpawn registers in memory first, then queues this), so the method no longer checks or writes memory. The old "already in the list" check would now skip every insert, because memory always has the entry first.
     // B3: takes the finished PlayerData as an argument (bug #3). It used to read the shared statics playerID, x, y and z when this async task finally ran, about one tick after the join handler. A second new player joining in that window overwrote them, so both tasks saw the second player's id and the first player was never saved. The join handler now builds the entry once and each task carries its own, so the row and the map entry come from the object the caller already placed the player with.
     public synchronized void addPlayerData(PlayerData data) {
 
-        // B3: a ConcurrentHashMap cannot hold a null key (containsKey and put throw NullPointerException), and a row with a NULL uuid could never be matched to a player anyway. A missing profile id is therefore logged and skipped instead of saved, exactly as in B2, now read from the argument instead of the static. The full null-id guard in the join handler arrives in B4.
+        // B3: a row with a NULL uuid could never be matched to a player, so a missing profile id is logged and skipped instead of saved, read from the argument instead of the static.
+        // B4: this method no longer touches the map, so the old ConcurrentHashMap null-key reason is gone, but the guard stays as a last line of defence for the db. The join handler now returns on a null id before anything is queued, so this should never trigger.
         if (data.id() == null) {
             logger.warning("Skipped saving a spawn because the player has no profile id.");
             return;
         }
 
-        // B2: ask the map directly instead of streaming over a list.
-        if (spawnMap.containsKey(data.id())) {
-            return; // Already exists, do nothing
-        }
+        // B4: the "already exists" check that stood here (B2: spawnMap.containsKey) is deleted on purpose. Memory is written first now, so the check would return before every insert and no row would ever be saved. Duplicate rows are prevented earlier instead: assignSpawn registers each UUID once under its lock and queues exactly one insert for it.
         final String sql = "INSERT INTO players (uuid, x, y, z) VALUES (?, ?, ?, ?);";
 
         try (final Connection connection = getConnection();
@@ -64,8 +63,7 @@ public class RSS_DatabaseManager {
 
             statement.executeUpdate();
 
-            // Update the local map safely *after* a successful database insert (same order as before; B4 moves the memory write first)
-            spawnMap.put(data.id(), data);
+            // B4: the spawnMap.put that followed a successful insert is deleted. assignSpawn writes memory before queueing this insert, so the entry is already there, and a second write here could race with a newer registration.
 
         } catch (SQLException e) {
             logger.severe(e.getMessage());
