@@ -1,7 +1,6 @@
 package com.github.thymaker.randomServerSpawn;
 
-import org.bukkit.Bukkit;
-
+// S1: the org.bukkit.Bukkit import is removed. Its only use was the TEST console message in getPlayerData, which is deleted below (V6).
 import javax.sql.DataSource;
 import java.sql.*;
 import java.util.UUID;
@@ -21,16 +20,16 @@ public class RSS_DatabaseManager {
     }
 
     // Create the tables in the db file
-    public void createPlayerTables() {
+    // S1: now throws SQLException instead of catching it and logging only e.getMessage(). The caller (RandomServerSpawn.onEnable) treats any failure here as fatal and disables the plugin, so a failed table creation can no longer be missed. A RuntimeException from the Hikari pool or the driver passes through unchanged for the same reason.
+    public void createPlayerTables() throws SQLException {
         final String sql = "CREATE TABLE IF NOT EXISTS players (uuid BINARY(16), x INT, y INT, z INT);";
 
         try (final Connection connection = this.getConnection()) {
             final PreparedStatement statement = connection.prepareStatement(sql);
 
             statement.execute();
-        } catch (SQLException e) {
-            logger.severe(e.getMessage());
         }
+        // S1: the catch (SQLException e) that logged and swallowed the error is deleted on purpose. The try-with-resources still closes the connection when it throws.
     }
 
     public Connection getConnection() throws SQLException {
@@ -71,7 +70,8 @@ public class RSS_DatabaseManager {
     }
 
     // Gets the data from the db file
-    public void getPlayerData() {
+    // S1: now throws SQLException for the same reason as createPlayerTables: a load that fails must stop the plugin instead of leaving it running with an empty or partial spawnMap. A single unreadable uuid is still only skipped with a warning (the existing null check below). B7 (Task 12) adds the full per-row tolerance.
+    public void getPlayerData() throws SQLException {
         final String sql = "select * from players WHERE EXISTS (SELECT 1 FROM players);";
 
         try (final Connection connection = getConnection()) {
@@ -96,7 +96,7 @@ public class RSS_DatabaseManager {
                         currPlayerID = UUID.fromString(formatted);
                     }
 
-                    Bukkit.getServer().getConsoleSender().sendMessage("TEST " + currPlayerID);
+                    // S1: deleted the leftover console message "TEST <uuid>" that was printed for every row (V6). It was debug output, and it called the Bukkit API from the thread that ran the load.
                 }
 
                 // B2: the columns are ints and the record holds ints, so they are read as ints (they were widened to doubles before).
@@ -113,9 +113,8 @@ public class RSS_DatabaseManager {
                 // B2: putIfAbsent keeps the first row when a uuid appears twice, the same row the old list lookup (first match wins) would have found for a join.
                 spawnMap.putIfAbsent(currPlayerID, new PlayerData(currPlayerID, currPlayerX, currPlayerY, currPlayerZ));
             }
-        } catch (SQLException e) {
-            logger.severe(e.getMessage());
         }
+        // S1: the catch (SQLException e) that logged and swallowed the error is deleted on purpose. The try-with-resources still closes the connection when it throws, and onEnable clears any partially loaded rows.
     }
 
     // Player data record

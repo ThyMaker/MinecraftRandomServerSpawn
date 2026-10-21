@@ -10,6 +10,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.File;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+// S1: Level is used to log the full exception (with its stack trace) when the database boot fails.
+import java.util.logging.Level;
 
 public final class RandomServerSpawn extends JavaPlugin {
 
@@ -71,17 +73,33 @@ public final class RandomServerSpawn extends JavaPlugin {
 
         // B3: removed the startup setup of the deleted statics (the world-spawn defaults for x, y and z, the three safe-block Locations, foundBlock and foundBiome). Nothing reads them any more, because every search now starts from its own random coordinates and keeps its own locals (bug #3).
 
-        // Creates database file
+        // Creates the database manager
+        // S1: building the manager does no I/O. The Hikari pool opens its first connection lazily, inside createPlayerTables() below, so a missing driver or an unusable db file surfaces there and is handled by the try/catch.
         databaseManager = new RSS_DatabaseManager(this.playerDataSource, getLogger());
-        Bukkit.getScheduler().runTaskAsynchronously(this, () -> databaseManager.createPlayerTables());
 
         // B2: empty the map on every enable. The old code reset the list by assigning a new ArrayList here; the map is final now, so clear() keeps that behaviour and stops entries left from an earlier enable of the same loaded class (for example a disable followed by an enable) from lingering.
+        // S1: it now runs before the load on purpose, so the load always starts from an empty map.
         spawnMap.clear();
 
-        Bukkit.getScheduler().runTaskAsynchronously(this, () -> databaseManager.getPlayerData());
+        // S1: ordered, synchronous boot (V1, V4, bug #6). This used to be three runTaskAsynchronously tasks (create table, load rows, register listeners) with no ordering between them, so the load could run before the table existed and an early join could reach a handler before the data was loaded. The db is one small local file and no player can join before onEnable returns, so running on the main thread costs almost nothing and gives a hard guarantee: table, then load, then listeners.
+        try {
+            databaseManager.createPlayerTables();
+            databaseManager.getPlayerData();
+        } catch (Exception e) {
+            // S1: failure policy. Any exception from the database boot (an SQLException, a missing driver or a Hikari pool initialisation failure, which is a RuntimeException) is fatal for the plugin. Before this change the failure was logged without its stack trace (or lost in the async task) and the plugin kept running with an empty map, so every returning player would be handed a new random spawn in memory that disagreed with their saved row (bug #2 and decision D3).
+            getLogger().log(Level.SEVERE, "RandomServerSpawn could not load its spawn database, so the plugin is being disabled. Saved spawns were NOT changed. Fix the problem (see the exception below) and restart.", e);
+
+            // S1: a failure half way through the load can leave some rows in the map. Empty it so no partial data can ever be seen.
+            spawnMap.clear();
+
+            // S1: disabling unregisters this plugin's listeners and stops its tasks. The listeners are not registered yet at this point anyway, because registration is the last step below and the return skips it.
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
 
         // Player Spawn listener
-        Bukkit.getScheduler().runTaskAsynchronously(this, () -> getServer().getPluginManager().registerEvents(new RSS_SpawnControlListeners(this), this));
+        // S1: registered synchronously and last, so every event after onEnable sees a fully loaded map (V4). It registers the existing 'listeners' field. The old code built a second 'new RSS_SpawnControlListeners(this)' here and left the field unused (bug #22), so there were two instances and only the second was ever active.
+        getServer().getPluginManager().registerEvents(listeners, this);
     }
 
     @Override
