@@ -1,12 +1,11 @@
 package com.github.thymaker.randomServerSpawn;
 
-import org.bukkit.Bukkit;
+// S2: the org.bukkit.Bukkit and org.bukkit.plugin.java.JavaPlugin imports are removed. Their only use was the async scheduler call in assignSpawn, which now goes through databaseManager.queueInsert.
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Waterlogged;
-import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.UUID;
 
@@ -162,9 +161,11 @@ public class RSS_SpawnFunctions {
             if (prior != null)
                 return prior;
 
-            // Then persist, on a Bukkit async task as before (JDBC must stay off the main thread). It carries its own entry (B3). Scheduling never blocks, so doing it inside the lock is safe. S2 replaces it with the plugin's own writer thread and keeps it inside this same lock hold.
-            // B4: RSS_SpawnFunctions holds no plugin reference and RandomServerSpawn is not changed by this task, so the plugin comes from JavaPlugin.getPlugin. It is the one enabled instance.
-            Bukkit.getScheduler().runTaskAsynchronously(JavaPlugin.getPlugin(RandomServerSpawn.class), () -> databaseManager.addPlayerData(fresh));
+            // Then persist, through the plugin's own writer thread (JDBC stays off the main and the login thread). It carries its own entry (B3).
+            // S2: replaces the Bukkit async task (V2). Bukkit ran saves on an unordered pool and cancelled pending ones at disable. queueInsert queues the save on the single RSS-DB thread, in the order it was called, and never blocks.
+            // S2: ordering rule, for this method and for every later writer of spawnMap (tryRegister in S4, the re-roll worker and respawn path in B12): the map write and queueInsert stay inside the SAME lock hold. Two registrations for one UUID could otherwise reach the queue in the opposite order from the map, and the database would keep the older spawn. queueInsert never blocks, so calling it while holding the lock is safe.
+            // S2: the plugin no longer has to be looked up with JavaPlugin.getPlugin here (B4 needed that for the scheduler), because the database manager owns its writer.
+            databaseManager.queueInsert(fresh);
             return fresh;
         }
     }

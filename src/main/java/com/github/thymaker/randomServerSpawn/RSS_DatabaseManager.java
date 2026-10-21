@@ -4,6 +4,10 @@ package com.github.thymaker.randomServerSpawn;
 import javax.sql.DataSource;
 import java.sql.*;
 import java.util.UUID;
+// S2: ExecutorService and Executors build the single writer thread, and Level lets a failed save be logged at SEVERE together with its stack trace.
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
@@ -13,6 +17,17 @@ public class RSS_DatabaseManager {
     // Variables used to read and write data to the db file
     public DataSource dataSource;
     public Logger logger;
+
+    // The one thread that performs every insert into the db file
+    // S2: new (V2). Saves used to run as Bukkit async tasks, which run on a cached pool with no ordering between tasks and which Bukkit cancels at disable without letting them finish. One plugin-owned thread gives saves in the exact order they were queued, matches SQLite's one-writer-at-a-time locking, and is something S3 can flush and close at shutdown.
+    // S2: the thread is named RSS-DB so it can be found in a thread dump or profiler.
+    // S2: the thread is a daemon on purpose. Until S3 adds shutdown() nothing stops this executor, and a normal thread would keep the JVM alive after the server stops. A daemon cannot hold the server up. The cost until S3 is that a save still queued at the moment of a stop can be lost, which is the same as the old Bukkit tasks being cancelled at disable. S3 closes that gap.
+    // S2: creating the executor starts no thread. The thread is created by the first queueInsert, so a plugin whose boot fails (S1) never starts one.
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
+        final Thread writerThread = new Thread(task, "RSS-DB");
+        writerThread.setDaemon(true);
+        return writerThread;
+    });
 
     public RSS_DatabaseManager(DataSource dataSource, Logger logger) {
         this.dataSource = dataSource;
@@ -36,7 +51,35 @@ public class RSS_DatabaseManager {
         return dataSource.getConnection();
     }
 
+    // Queues one insert on the RSS-DB writer thread and returns at once. Safe to call from any thread, including while holding the registration lock.
+    // S2: new (V2). It never blocks, because the executor's queue is unbounded and execute() only appends to it. That is what lets assignSpawn (and every later registration path: tryRegister in S4, the re-roll worker and respawn path in B12) call it INSIDE the same lock hold as the spawnMap write. Doing both under one hold keeps the queue in the same order as the map: two registrations for one UUID could otherwise reach the queue in the opposite order from the map, and the database would keep the older spawn.
+    // S2: execute() is used instead of submit() on purpose. submit() stores a thrown exception in a Future nobody reads, so a failed save would vanish without a trace.
+    // S2: addPlayerData already logs an SQLException. The catch below is for everything else, such as a RuntimeException from the Hikari pool or the driver, which would otherwise escape the writer thread with no line naming the player. It logs the same recoverable row text and keeps the writer alive for the next insert.
+    // S2: the in-memory entry is never touched here, so a failed save leaves the player with their spawn in memory for this session, as before.
+    public void queueInsert(PlayerData d) {
+        // S2: a null entry cannot be saved or described. It is logged and ignored instead of failing later inside the writer thread.
+        if (d == null) {
+            logger.warning("Skipped queueing a spawn save because the entry is null.");
+            return;
+        }
+
+        writer.execute(() -> {
+            try {
+                addPlayerData(d);
+            } catch (RuntimeException e) {
+                logger.log(Level.SEVERE, failText(d), e);
+            }
+        });
+    }
+
+    // The text logged when a save fails, with everything needed to put the row back by hand
+    // S2: new. One shared text for the SQLException path and the RuntimeException path. It carries the player UUID and all three coordinates, so an admin can rebuild the lost row from the console log (uuid, x, y, z are the columns of the players table).
+    private String failText(PlayerData d) {
+        return "RandomServerSpawn could not save a spawn to player.db. The player keeps it in memory until the server stops, but it is not in the database. To restore it, insert this row: uuid=" + d.id() + " x=" + d.x() + " y=" + d.y() + " z=" + d.z();
+    }
+
     // Adds data to the db file
+    // S2: runs on the RSS-DB writer thread (queueInsert), never on the main or the login thread. It stays public and synchronized, so a direct call still works. With one writer the lock is never contended.
     // B4: persist-only. The entry is already in spawnMap by the time this runs (RSS_SpawnFunctions.assignSpawn registers in memory first, then queues this), so the method no longer checks or writes memory. The old "already in the list" check would now skip every insert, because memory always has the entry first.
     // B3: takes the finished PlayerData as an argument (bug #3). It used to read the shared statics playerID, x, y and z when this async task finally ran, about one tick after the join handler. A second new player joining in that window overwrote them, so both tasks saw the second player's id and the first player was never saved. The join handler now builds the entry once and each task carries its own, so the row and the map entry come from the object the caller already placed the player with.
     public synchronized void addPlayerData(PlayerData data) {
@@ -65,7 +108,8 @@ public class RSS_DatabaseManager {
             // B4: the spawnMap.put that followed a successful insert is deleted. assignSpawn writes memory before queueing this insert, so the entry is already there, and a second write here could race with a newer registration.
 
         } catch (SQLException e) {
-            logger.severe(e.getMessage());
+            // S2: the old line logged only e.getMessage(), so the log never said whose spawn was lost and had no stack trace. It now logs the player UUID and the coordinates (failText) plus the exception itself, so an admin can recover the row from the log. The memory entry stays as it is.
+            logger.log(Level.SEVERE, failText(data), e);
         }
     }
 
