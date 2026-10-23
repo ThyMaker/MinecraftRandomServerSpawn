@@ -106,5 +106,12 @@ public final class RandomServerSpawn extends JavaPlugin {
     public void onDisable() {
         // Plugin shutdown logic
 
+        // S3: flush the queued saves, then close the connection pool (V5, and the "pool never closed" item of bug #14). onDisable used to be empty, so a save still queued when the server stopped could be lost and the Hikari pool was never closed.
+        // S3: shutdown() blocks the main thread for up to 10 seconds in the worst case (a stuck database), which the plan accepts, and never throws. It is idempotent, so a second onDisable call is harmless.
+        // S3: the null check covers a boot that failed before the database manager was built. S1 calls disablePlugin from inside onEnable when the database boot fails, and that runs this method too. In that case the manager exists, its writer is idle and its pool is either unopened (the pool itself failed to start) or open with nothing in use (a SQL failure during the load), and shutdown() closes either without error.
+        // S3: databaseManager is deliberately not set back to null. A join that is still running on another thread can then reach queueInsert, which logs the row instead of causing a NullPointerException.
+        // S3: when Task 11 adds the border guard and the spawn pool, borderGuard.stop() and then spawnPool.stop() go BEFORE this call, so no new save is queued after the flush starts.
+        if (databaseManager != null)
+            databaseManager.shutdown();
     }
 }

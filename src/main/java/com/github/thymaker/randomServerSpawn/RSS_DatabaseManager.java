@@ -3,10 +3,15 @@ package com.github.thymaker.randomServerSpawn;
 // S1: the org.bukkit.Bukkit import is removed. Its only use was the TEST console message in getPlayerData, which is deleted below (V6).
 import javax.sql.DataSource;
 import java.sql.*;
+import java.util.List;
 import java.util.UUID;
 // S2: ExecutorService and Executors build the single writer thread, and Level lets a failed save be logged at SEVERE together with its stack trace.
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+// S3: RejectedExecutionException is what the writer throws once it is shut down, TimeUnit is the unit of the flush wait, and AtomicBoolean lets shutdown() run its work only once.
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -23,11 +28,20 @@ public class RSS_DatabaseManager {
     // S2: the thread is named RSS-DB so it can be found in a thread dump or profiler.
     // S2: the thread is a daemon on purpose. Until S3 adds shutdown() nothing stops this executor, and a normal thread would keep the JVM alive after the server stops. A daemon cannot hold the server up. The cost until S3 is that a save still queued at the moment of a stop can be lost, which is the same as the old Bukkit tasks being cancelled at disable. S3 closes that gap.
     // S2: creating the executor starts no thread. The thread is created by the first queueInsert, so a plugin whose boot fails (S1) never starts one.
+    // S3: shutdown() below now stops this executor when the plugin is disabled. It first lets every save that is already queued finish, so the S2 gap (a save still queued at the moment of a stop could be lost) is closed. The thread stays a daemon on purpose: shutdown() waits for it explicitly, and if a stuck save makes that wait time out, a daemon still cannot keep the JVM alive.
     private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
         final Thread writerThread = new Thread(task, "RSS-DB");
         writerThread.setDaemon(true);
         return writerThread;
     });
+
+    // The longest shutdown() waits for the queued saves to finish before it gives up on them, in seconds
+    // S3: new. The plan fixes this at 10. Blocking the main thread for up to this long happens only while the plugin is being disabled, and 10 seconds is far below the 60 second watchdog default, so it is accepted. A normal stop has nothing or a few saves queued and returns at once.
+    private static final long flushWaitSec = 10;
+
+    // Set to true by the first shutdown() call so that any later call does nothing
+    // S3: new. onDisable can run more than once for one manager (for example after the failed-boot disablePlugin call of S1, and again if the server then stops), and closing a pool or draining a writer twice must not log errors or wait again.
+    private final AtomicBoolean stopped = new AtomicBoolean(false);
 
     public RSS_DatabaseManager(DataSource dataSource, Logger logger) {
         this.dataSource = dataSource;
@@ -63,13 +77,87 @@ public class RSS_DatabaseManager {
             return;
         }
 
-        writer.execute(() -> {
+        // S3: the lambda that stood here moved into the SaveTask class below, with the same body and the same RuntimeException catch from S2, so a save behaves exactly as before. It is a named class so shutdown() can read the rows of saves that never ran.
+        try {
+            writer.execute(new SaveTask(d));
+        } catch (RejectedExecutionException e) {
+            // S3: execute() throws this once shutdown() has been called (the server is stopping or the plugin was disabled). A join handler calls this method while it holds the registration lock, so the exception must never reach it. The spawn stays in memory, but memory is about to be lost, so the row text is logged at SEVERE for an admin to restore by hand. No stack trace is logged on purpose, because this is an expected condition at shutdown and not a bug.
+            logger.severe("RandomServerSpawn tried to save a spawn after its database writer was shut down (the server is stopping or the plugin was disabled), so it was not saved. " + failText(d));
+        }
+    }
+
+    // The unit of work queued on the writer thread: saves one row, and logs a failure together with the row text
+    // S3: new. It replaces the lambda that queueInsert used to pass to writer.execute (same behaviour, see run). It must be a named class so that shutdownNow() in shutdown() can hand back the saves that never started and the shutdown log can read each one's row to print the text an admin needs to restore it. A lambda hides what it captured.
+    // S3: it is a non-static inner class on purpose, because run() calls addPlayerData and uses the manager's logger and failText.
+    private final class SaveTask implements Runnable {
+        private final PlayerData data;
+
+        private SaveTask(PlayerData data) {
+            this.data = data;
+        }
+
+        @Override
+        public void run() {
+            // S3: addPlayerData already logs an SQLException itself (S2). This catch is for everything else, such as a RuntimeException from the Hikari pool or the driver, so it is logged with the row text and the writer thread survives for the next save.
             try {
-                addPlayerData(d);
+                addPlayerData(data);
             } catch (RuntimeException e) {
-                logger.log(Level.SEVERE, failText(d), e);
+                logger.log(Level.SEVERE, failText(data), e);
             }
-        });
+        }
+    }
+
+    // Stops the writer after it has saved everything already queued, then closes the connection pool. Called from onDisable on the main thread.
+    // S3: new (V5, and the "pool never closed" item of bug #14). Before this, onDisable was empty, so a save still queued at a stop could be lost and the Hikari pool was never closed.
+    // S3: it must stay a plain (not synchronized) method. addPlayerData is synchronized on this manager and runs on the writer thread, so a synchronized shutdown() that waits for the writer would deadlock until the timeout.
+    // S3: it also never needs the main thread: the writer touches only JDBC and the logger, never the Bukkit API, so the main thread can block here safely.
+    public void shutdown() {
+        // S3: run once only. A second call returns at once, so the pool is not closed twice and nothing waits or logs again.
+        if (!stopped.compareAndSet(false, true))
+            return;
+
+        // S3: an interrupt that arrives during the wait is remembered here and re-applied on the last line. Catching it clears the thread's flag, which is what lets shutdownNow() and the pool close below run to the end instead of being cut short.
+        boolean wasInterrupted = false;
+        boolean finished = false;
+
+        // S3: shutdown() lets every save that is already queued run to the end and makes execute() reject new ones. awaitTermination then blocks until the writer has drained, or until the time is up.
+        writer.shutdown();
+        try {
+            finished = writer.awaitTermination(flushWaitSec, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            wasInterrupted = true;
+        }
+
+        if (!finished) {
+            // S3: the flush did not finish in time (a stuck database) or the wait was interrupted. shutdownNow() returns the saves that never started and interrupts the one that is running. The summary line carries the count of the saves that never started. A save that was running is not in that list, so the text says it may be lost too (its own failure line, with the row, is written by the writer thread if the driver reacts to the interrupt).
+            final List<Runnable> dropped = writer.shutdownNow();
+            logger.severe("RandomServerSpawn could not finish saving spawns before shutdown (limit " + flushWaitSec + " seconds, or the shutdown was interrupted). " + dropped.size() + " queued save(s) never started and are lost, and a save that was running was interrupted and may be lost too. Each lost row is listed below so it can be restored by hand.");
+
+            // S3: one line per lost row in the same recoverable format S2 uses for a failed save (uuid and all three coordinates), so an admin can rebuild every lost row from the console log. The pool is closed right after this, without waiting for the interrupted save, which follows the plan.
+            for (Runnable task : dropped) {
+                if (task instanceof SaveTask save)
+                    logger.severe(failText(save.data));
+            }
+        }
+
+        closePool();
+
+        // S3: hand the interrupt back to the caller so the thread still knows it was interrupted.
+        if (wasInterrupted)
+            Thread.currentThread().interrupt();
+    }
+
+    // Closes the connection pool, and never throws
+    // S3: new. The manager only knows its data source as a javax.sql.DataSource, which has no close(). The real one is a HikariDataSource, which is AutoCloseable, so it is closed through that interface. Any other kind of data source is left alone. Pool failures are logged with the stack trace and swallowed, because this runs during disable and must not throw out of onDisable.
+    private void closePool() {
+        if (!(dataSource instanceof AutoCloseable closeable))
+            return;
+
+        try {
+            closeable.close();
+        } catch (Exception e) {
+            logger.log(Level.SEVERE, "RandomServerSpawn could not close its database connection pool cleanly.", e);
+        }
     }
 
     // The text logged when a save fails, with everything needed to put the row back by hand
