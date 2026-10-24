@@ -8,6 +8,7 @@ import org.bukkit.block.Biome;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 // S1: Level is used to log the full exception (with its stack trace) when the database boot fails.
@@ -19,11 +20,8 @@ public final class RandomServerSpawn extends JavaPlugin {
 
     // World variables for accessing coordinates
     public static World serverWorld;
-    public static double worldRadius;
-    public static double worldMinX;
-    public static double worldMaxX;
-    public static double worldMinZ;
-    public static double worldMaxZ;
+
+    // B5: deleted worldRadius, worldMinX, worldMaxX, worldMinZ and worldMaxZ (decision D4). They were computed once in onEnable, so a border resized later was never followed. The search now reads the live border on every attempt (RSS_SpawnFunctions.liveBorder).
 
     // B3: deleted the shared scratch statics x, y, z, safeBlockLocation, safeBlockLocationPlueOne, safeBlockLocationPlueTwo, foundBlock, foundBiome and playerID (bug #3). Every search and every async save wrote and read them, so two new players joining in the same tick could overwrite each other's coordinates and id: the first player was never saved (confirmed in the review simulation) and, if two join handlers ever overlap, a search could walk another player's column. The search now keeps its values in local variables and returns them, and the save receives its own PlayerData (see RSS_SpawnFunctions and RSS_DatabaseManager).
     // B3: the import of org.bukkit.Location was removed with them because nothing else in this file uses it.
@@ -33,6 +31,14 @@ public final class RandomServerSpawn extends JavaPlugin {
 
     // List of predefined biomes that are safe
     public static Biome[] safeBiomes = {Biome.PLAINS, Biome.FOREST, Biome.DARK_FOREST, Biome.TAIGA, Biome.JUNGLE, Biome.SAVANNA};
+
+    // Blocks that must not be in the two cells a player occupies at a spawn (feet and head), even though a player can walk into them
+    // B5: new (decision D6). The cells must be passable, but fire, soul fire, sweet berry bushes, cobwebs, powder snow, wither roses and the portal blocks are all passable and all still hurt, trap or teleport the player. B8 moves this list into config.yml. It is an immutable set, so it is safe to read from any thread.
+    public static final Set<Material> unsafeBlocks = Set.of(Material.FIRE, Material.SOUL_FIRE, Material.SWEET_BERRY_BUSH, Material.COBWEB, Material.POWDER_SNOW, Material.WITHER_ROSE, Material.NETHER_PORTAL, Material.END_PORTAL, Material.END_GATEWAY);
+
+    // The lowest y a spawn's ground block may have
+    // B5: new (decision D10 part 1). 63 is the floor the old search already had (it scanned upward from y=63), so this keeps that floor now that the surface is read directly. It rejects river banks and the floors of pits and ravines cut below sea level. B8 turns it into the spawn.minHeight setting, and a value at or below the world's minimum height turns the rule off (superflat worlds). It is not final on purpose, because B8 assigns it when settings load.
+    public static int minHeight = 63;
 
     // Variables of classes
     public static RSS_SpawnFunctions functions = new RSS_SpawnFunctions();
@@ -64,12 +70,7 @@ public final class RandomServerSpawn extends JavaPlugin {
         // Stores the value of the overworld
         serverWorld = Bukkit.getWorlds().getFirst();
 
-        // Stores values of the world's border
-        worldRadius = serverWorld.getWorldBorder().getSize() / 2;
-        worldMinX = serverWorld.getWorldBorder().getCenter().getX() - worldRadius;
-        worldMaxX = serverWorld.getWorldBorder().getCenter().getX() + worldRadius;
-        worldMinZ = serverWorld.getWorldBorder().getCenter().getZ() - worldRadius;
-        worldMaxZ = serverWorld.getWorldBorder().getCenter().getZ() + worldRadius;
+        // B5: removed the one-time copy of the world border into worldRadius, worldMinX, worldMaxX, worldMinZ and worldMaxZ (decision D4). The search reads the live border itself on every attempt, so there is nothing to cache at startup.
 
         // B3: removed the startup setup of the deleted statics (the world-spawn defaults for x, y and z, the three safe-block Locations, foundBlock and foundBiome). Nothing reads them any more, because every search now starts from its own random coordinates and keeps its own locals (bug #3).
 
