@@ -1,0 +1,50 @@
+# RandomServerSpawn settings.
+# This file is read once when the server starts, so restart the server after changing it.
+# A key that is missing uses its default silently. A key that is present but wrong logs a warning in the console and uses its default.
+# There is deliberately no spawn centre or radius here: the spawn area is always the live world border.
+
+spawn:
+  # The closest two saved spawns may be to each other horizontally, in blocks (the larger of the X and Z distance). It must be at least protection.radius, otherwise it is raised to that.
+  minGap: 64
+  # The most attempts one spawn search makes before it gives up. A player whose search fails gets the default spawn for that session, and the next join searches again.
+  maxTries: 25
+  # The lowest Y a spawn's ground block may have. This rejects river banks and pit or ravine floors below sea level. Set it at or below the world's minimum height (-64 in the default overworld) to turn the rule off, for example on a superflat world.
+  minHeight: 63
+  # Ground blocks a spawn may stand on. Block names such as GRASS_BLOCK (upper or lower case, an optional minecraft: prefix). Must not be empty.
+  safeBlocks:
+    - GRASS_BLOCK
+  # Blocks that must not be in the two cells the player occupies at a spawn (feet and head), even though a player can walk into them. An empty list [] means nothing is denied.
+  unsafeBlocks:
+    - FIRE
+    - SOUL_FIRE
+    - SWEET_BERRY_BUSH
+    - COBWEB
+    - POWDER_SNOW
+    - WITHER_ROSE
+    - NETHER_PORTAL
+    - END_PORTAL
+    - END_GATEWAY
+  # Biomes a spawn may be in. Biome names such as PLAINS (upper or lower case, an optional minecraft: prefix). Must not be empty.
+  safeBiomes:
+    - PLAINS
+    - FOREST
+    - DARK_FOREST
+    - TAIGA
+    - JUNGLE
+    - SAVANNA
+  # Tree-dense biomes where the walk-out check for a spawn will be skipped. Not used yet, it takes effect in a later update. An empty list [] means the check applies in every biome.
+  rayExemptBiomes:
+    - FOREST
+    - DARK_FOREST
+    - JUNGLE
+    - TAIGA
+
+protection:
+  # The half-width of a protected spawn zone in blocks (the zone reaches one block less than this in every direction). Used for spawn spacing now. The block, piston and explosion protection still uses a fixed 16 until a later update.
+  radius: 16
+  # The permission that lets a player ignore spawn protection. Not used yet, it takes effect in a later update.
+  bypassPermission: randomserverspawn.bypass
+
+rescue:
+  # How many ticks a player who is being moved back inside the world border is shielded from border damage. Not used yet, it takes effect in a later update.
+  graceTicks: 200

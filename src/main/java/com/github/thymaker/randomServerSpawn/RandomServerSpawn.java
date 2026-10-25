@@ -2,15 +2,25 @@ package com.github.thymaker.randomServerSpawn;
 
 import com.zaxxer.hikari.HikariDataSource;
 import org.bukkit.Bukkit;
+// B8: NamespacedKey and Registry turn a biome name from config.yml into a Biome (Biome is a registry entry on current Paper, not a plain enum), and FileConfiguration is the type getConfig() returns.
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
 import org.bukkit.World;
 import org.bukkit.block.Biome;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+// B8: Collections, LinkedHashSet, List, Locale and Function are used by the settings loader below (read-only sets, name lookup).
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 // S1: Level is used to log the full exception (with its stack trace) when the database boot fails.
 import java.util.logging.Level;
 
@@ -26,19 +36,55 @@ public final class RandomServerSpawn extends JavaPlugin {
     // B3: deleted the shared scratch statics x, y, z, safeBlockLocation, safeBlockLocationPlueOne, safeBlockLocationPlueTwo, foundBlock, foundBiome and playerID (bug #3). Every search and every async save wrote and read them, so two new players joining in the same tick could overwrite each other's coordinates and id: the first player was never saved (confirmed in the review simulation) and, if two join handlers ever overlap, a search could walk another player's column. The search now keeps its values in local variables and returns them, and the save receives its own PlayerData (see RSS_SpawnFunctions and RSS_DatabaseManager).
     // B3: the import of org.bukkit.Location was removed with them because nothing else in this file uses it.
 
-    // List of predefined materials that are safe
-    public static Material[] safeBlocks = {Material.GRASS_BLOCK};
+    // B8: the default value of every setting. They are used before loadSettings runs, when config.yml is missing a key, and when a value is invalid.
+    // B8: new (bug #5, the configurable parts, decision D4). They match the shipped config.yml and the values the code hard-coded before this task, so a plugin with no config behaves exactly as it did. They are private constants, so the settings below can fall back to them but nothing can change them.
+    private static final int defMinGap = 64;
+    private static final int defMaxTries = 25;
+    private static final int defProtRadius = 16;
+    private static final int defGraceTicks = 200;
+    private static final int defMinHeight = 63;
+    private static final String defBypassPerm = "randomserverspawn.bypass";
+    private static final Set<Material> defSafeBlocks = Collections.unmodifiableSet(new LinkedHashSet<>(List.of(Material.GRASS_BLOCK)));
+    private static final Set<Material> defUnsafeBlocks = Collections.unmodifiableSet(new LinkedHashSet<>(List.of(Material.FIRE, Material.SOUL_FIRE, Material.SWEET_BERRY_BUSH, Material.COBWEB, Material.POWDER_SNOW, Material.WITHER_ROSE, Material.NETHER_PORTAL, Material.END_PORTAL, Material.END_GATEWAY)));
+    private static final Set<Biome> defSafeBiomes = Collections.unmodifiableSet(new LinkedHashSet<>(List.of(Biome.PLAINS, Biome.FOREST, Biome.DARK_FOREST, Biome.TAIGA, Biome.JUNGLE, Biome.SAVANNA)));
+    private static final Set<Biome> defRayExempt = Collections.unmodifiableSet(new LinkedHashSet<>(List.of(Biome.FOREST, Biome.DARK_FOREST, Biome.JUNGLE, Biome.TAIGA)));
 
-    // List of predefined biomes that are safe
-    public static Biome[] safeBiomes = {Biome.PLAINS, Biome.FOREST, Biome.DARK_FOREST, Biome.TAIGA, Biome.JUNGLE, Biome.SAVANNA};
+    // B8: the live settings, read from config.yml once in onEnable by loadSettings. They are written only there, before any listener is registered, and read from the main thread and (until S4 moves the search) the login thread, so each field is volatile and each set is an unmodifiable copy that nothing can change after it is published.
+    // B8: spawn.minGap, the closest two saved spawns may be horizontally (the larger of the X and Z distance), always at least protRadius.
+    public static volatile int minGap = defMinGap;
 
-    // Blocks that must not be in the two cells a player occupies at a spawn (feet and head), even though a player can walk into them
-    // B5: new (decision D6). The cells must be passable, but fire, soul fire, sweet berry bushes, cobwebs, powder snow, wither roses and the portal blocks are all passable and all still hurt, trap or teleport the player. B8 moves this list into config.yml. It is an immutable set, so it is safe to read from any thread.
-    public static final Set<Material> unsafeBlocks = Set.of(Material.FIRE, Material.SOUL_FIRE, Material.SWEET_BERRY_BUSH, Material.COBWEB, Material.POWDER_SNOW, Material.WITHER_ROSE, Material.NETHER_PORTAL, Material.END_PORTAL, Material.END_GATEWAY);
+    // B8: spawn.maxTries, the most attempts one spawn search makes. It replaces the hard-coded 25 that B6 kept in RSS_SpawnFunctions.
+    public static volatile int maxTries = defMaxTries;
+
+    // B8: protection.radius, the half-width of a protected zone (effective radius is one less, because the comparison is strict). isFreeSpot uses it from now on. The six protection handlers keep their own hard-coded 16 until B9 collapses them into one helper that reads this.
+    public static volatile int protRadius = defProtRadius;
+
+    // B8: rescue.graceTicks, how long a rescued player is shielded from world border damage (decision R2). Loaded now, used by the border guard in B12.
+    public static volatile int graceTicks = defGraceTicks;
 
     // The lowest y a spawn's ground block may have
-    // B5: new (decision D10 part 1). 63 is the floor the old search already had (it scanned upward from y=63), so this keeps that floor now that the surface is read directly. It rejects river banks and the floors of pits and ravines cut below sea level. B8 turns it into the spawn.minHeight setting, and a value at or below the world's minimum height turns the rule off (superflat worlds). It is not final on purpose, because B8 assigns it when settings load.
-    public static int minHeight = 63;
+    // B5: new (decision D10 part 1). 63 is the floor the old search already had (it scanned upward from y=63), so this keeps that floor now that the surface is read directly. It rejects river banks and the floors of pits and ravines cut below sea level.
+    // B8: now the spawn.minHeight setting. A value above the world's maximum height is refused with a warning, and a value at or below the world's minimum height is valid and turns the rule off (superflat or other low-ground worlds, where 63 would reject every column).
+    public static volatile int minHeight = defMinHeight;
+
+    // B8: protection.bypassPermission, the permission that lets a player ignore spawn protection and the border rescue. Loaded now, used by B9, B10 and B12.
+    public static volatile String bypassPerm = defBypassPerm;
+
+    // List of predefined materials that are safe
+    // B8: now the spawn.safeBlocks setting, and a Set instead of an array so checkColumn can test it with contains.
+    public static volatile Set<Material> safeBlocks = defSafeBlocks;
+
+    // List of predefined biomes that are safe
+    // B8: now the spawn.safeBiomes setting, and a Set instead of an array.
+    public static volatile Set<Biome> safeBiomes = defSafeBiomes;
+
+    // Blocks that must not be in the two cells a player occupies at a spawn (feet and head), even though a player can walk into them
+    // B5: new (decision D6). The cells must be passable, but fire, soul fire, sweet berry bushes, cobwebs, powder snow, wither roses and the portal blocks are all passable and all still hurt, trap or teleport the player.
+    // B8: now the spawn.unsafeBlocks setting. It is no longer final because loadSettings assigns it. An empty list is valid and means nothing is denied.
+    public static volatile Set<Material> unsafeBlocks = defUnsafeBlocks;
+
+    // B8: spawn.rayExemptBiomes (decision D10), the biomes where the walk-out exit check is skipped because they are tree-dense. Loaded now, used by the spawn pool in S4. An empty list is valid and means the exit check applies everywhere.
+    public static volatile Set<Biome> rayExemptBiomes = defRayExempt;
 
     // Variables of classes
     public static RSS_SpawnFunctions functions = new RSS_SpawnFunctions();
@@ -69,6 +115,11 @@ public final class RandomServerSpawn extends JavaPlugin {
 
         // Stores the value of the overworld
         serverWorld = Bukkit.getWorlds().getFirst();
+
+        // B8: settings (bug #5, decision D4). saveDefaultConfig writes the shipped config.yml into the plugin folder on the first start and never overwrites an existing file. loadSettings then reads it.
+        // B8: this runs right after serverWorld is set and before the database boot, on purpose. The plan's S1 boot order lists settings first, but the spawn.minHeight limits are read from the world, so the world has to exist. It is before the database boot so a bad config can never touch the database. loadSettings never throws for a bad value: it logs a warning and uses the default.
+        saveDefaultConfig();
+        loadSettings();
 
         // B5: removed the one-time copy of the world border into worldRadius, worldMinX, worldMaxX, worldMinZ and worldMaxZ (decision D4). The search reads the live border itself on every attempt, so there is nothing to cache at startup.
 
@@ -101,6 +152,131 @@ public final class RandomServerSpawn extends JavaPlugin {
         // Player Spawn listener
         // S1: registered synchronously and last, so every event after onEnable sees a fully loaded map (V4). It registers the existing 'listeners' field. The old code built a second 'new RSS_SpawnControlListeners(this)' here and left the field unused (bug #22), so there were two instances and only the second was ever active.
         getServer().getPluginManager().registerEvents(listeners, this);
+    }
+
+    // Reads every setting from config.yml into the static fields, with a warning and the default for anything invalid
+    // B8: new (bug #5, the configurable parts, decision D4). Nothing is assigned until every value has been checked, so a half-validated set of settings is never visible. There is deliberately no spawn centre or radius setting: the spawn area is always the live world border.
+    // B8: a key that is missing is not an error and uses the default silently (an older config.yml simply lacks newer keys). A key that is present but wrong logs one warning and uses the default.
+    private void loadSettings() {
+        final FileConfiguration cfg = getConfig();
+
+        final int newTries = readInt(cfg, "spawn.maxTries", defMaxTries, true);
+        final int newRadius = readInt(cfg, "protection.radius", defProtRadius, true);
+        final int newGrace = readInt(cfg, "rescue.graceTicks", defGraceTicks, true);
+
+        // B8: two protected zones may not overlap, so the gap must be at least the radius. When it is not, the plan says to fall back to the default, but the default (64) is itself too small if protection.radius was raised above it, so the fallback is the larger of the two.
+        int newGap = readInt(cfg, "spawn.minGap", defMinGap, true);
+        if (newGap < newRadius) {
+            final int fixedGap = Math.max(defMinGap, newRadius);
+            getLogger().warning("Setting spawn.minGap (" + newGap + ") is smaller than protection.radius (" + newRadius + "), so two protected zones could overlap. Using " + fixedGap + " instead.");
+            newGap = fixedGap;
+        }
+
+        // B8: a minimum height above the world's maximum could never be met, so no spawn would ever be found. A value at or below the world's minimum is accepted on purpose, it turns the rule off for superflat and other low-ground worlds (decision D10).
+        int newHeight = readInt(cfg, "spawn.minHeight", defMinHeight, false);
+        if (newHeight > serverWorld.getMaxHeight()) {
+            getLogger().warning("Setting spawn.minHeight (" + newHeight + ") is above the world's maximum height (" + serverWorld.getMaxHeight() + "), so no spawn could ever be found. Using the default " + defMinHeight + ".");
+            newHeight = defMinHeight;
+        }
+
+        String newPerm = defBypassPerm;
+        if (cfg.contains("protection.bypassPermission")) {
+            final String rawPerm = cfg.getString("protection.bypassPermission", defBypassPerm);
+            if (rawPerm == null || rawPerm.isBlank())
+                getLogger().warning("Setting protection.bypassPermission is empty. Using the default \"" + defBypassPerm + "\".");
+            else
+                newPerm = rawPerm.trim();
+        }
+
+        // B8: the required lists (safe blocks and safe biomes) fall back to the default when nothing valid is left, because an empty list would make every spawn search fail. The deny list and the exempt biomes may be empty on purpose.
+        final Set<Material> newSafeBlocks = readSet(cfg, "spawn.safeBlocks", RandomServerSpawn::lookupMaterial, "material", defSafeBlocks, false);
+        final Set<Material> newUnsafeBlocks = readSet(cfg, "spawn.unsafeBlocks", RandomServerSpawn::lookupMaterial, "material", defUnsafeBlocks, true);
+        final Set<Biome> newSafeBiomes = readSet(cfg, "spawn.safeBiomes", RandomServerSpawn::lookupBiome, "biome", defSafeBiomes, false);
+        final Set<Biome> newRayExempt = readSet(cfg, "spawn.rayExemptBiomes", RandomServerSpawn::lookupBiome, "biome", defRayExempt, true);
+
+        // B8: publish. This is the only place the live settings are written.
+        maxTries = newTries;
+        protRadius = newRadius;
+        graceTicks = newGrace;
+        minGap = newGap;
+        minHeight = newHeight;
+        bypassPerm = newPerm;
+        safeBlocks = newSafeBlocks;
+        unsafeBlocks = newUnsafeBlocks;
+        safeBiomes = newSafeBiomes;
+        rayExemptBiomes = newRayExempt;
+
+        getLogger().info("Settings loaded: maxTries=" + maxTries + ", minGap=" + minGap + ", protectionRadius=" + protRadius + ", minHeight=" + minHeight + ", graceTicks=" + graceTicks + ", safeBlocks=" + safeBlocks.size() + ", unsafeBlocks=" + unsafeBlocks.size() + ", safeBiomes=" + safeBiomes.size() + ", rayExemptBiomes=" + rayExemptBiomes.size() + ".");
+    }
+
+    // Reads one whole-number setting, or the default (with a warning) when it is present but not a whole number or not allowed
+    // B8: new. A missing key returns the default silently. isInt is checked first because getInt would turn a text value or a decimal into the default with no warning at all.
+    private int readInt(FileConfiguration cfg, String path, int def, boolean mustBePositive) {
+        if (!cfg.contains(path))
+            return def;
+
+        if (!cfg.isInt(path)) {
+            getLogger().warning("Setting " + path + " must be a whole number, but it is \"" + cfg.get(path) + "\". Using the default " + def + ".");
+            return def;
+        }
+
+        final int value = cfg.getInt(path, def);
+        if (mustBePositive && value <= 0) {
+            getLogger().warning("Setting " + path + " must be greater than 0, but it is " + value + ". Using the default " + def + ".");
+            return def;
+        }
+        return value;
+    }
+
+    // Reads one list setting into an unmodifiable set, dropping unknown names with one warning per distinct name
+    // B8: new. A missing key returns the default silently. A value that is not a list is refused with a warning (getStringList would quietly turn it into an empty list). When no valid name is left and the list may not be empty, the default is used with a warning. The set keeps the order of the file.
+    private <T> Set<T> readSet(FileConfiguration cfg, String path, Function<String, T> lookup, String what, Set<T> def, boolean allowEmpty) {
+        if (!cfg.contains(path))
+            return def;
+
+        if (!cfg.isList(path)) {
+            getLogger().warning("Setting " + path + " must be a list of " + what + " names. Using the default list.");
+            return def;
+        }
+
+        final Set<T> found = new LinkedHashSet<>();
+        final Set<String> badNames = new LinkedHashSet<>();
+        for (String name : cfg.getStringList(path)) {
+            final T item = lookup.apply(name);
+            if (item != null)
+                found.add(item);
+            else if (badNames.add(name))
+                getLogger().warning("Ignoring unknown " + what + " \"" + name + "\" in setting " + path + ".");
+        }
+
+        if (found.isEmpty() && !allowEmpty) {
+            getLogger().warning("Setting " + path + " has no valid " + what + " names, so the spawn search could never succeed. Using the default list.");
+            return def;
+        }
+        return Collections.unmodifiableSet(found);
+    }
+
+    // Turns a material name from config.yml into a Material, or null when it is not one
+    // B8: new. matchMaterial accepts upper or lower case and an optional minecraft: prefix.
+    private static Material lookupMaterial(String name) {
+        if (name == null)
+            return null;
+        return Material.matchMaterial(name.trim());
+    }
+
+    // Turns a biome name from config.yml into a Biome through the registry, or null when it is not one
+    // B8: new. Biome is not a plain enum on current Paper, so valueOf is not available. The name is lower-cased because registry keys are lower case (PLAINS and plains and minecraft:plains all work). An empty name is refused before the call because NamespacedKey.fromString throws for an empty string.
+    // B8: this one method is the only place that touches the biome registry API, so if that call differs on Paper 26.2 only this method needs changing (real-server check).
+    private static Biome lookupBiome(String name) {
+        if (name == null)
+            return null;
+
+        final String key = name.trim().toLowerCase(Locale.ROOT);
+        if (key.isEmpty())
+            return null;
+
+        final NamespacedKey namespacedKey = NamespacedKey.fromString(key);
+        return namespacedKey == null ? null : Registry.BIOME.get(namespacedKey);
     }
 
     @Override
