@@ -3,14 +3,22 @@ package com.github.thymaker.randomServerSpawn;
 // S2: the org.bukkit.Bukkit and org.bukkit.plugin.java.JavaPlugin imports are removed. Their only use was the async scheduler call in assignSpawn, which now goes through databaseManager.queueInsert.
 // B5: HeightMap (the surface lookup), WorldBorder (the live border read) and ThreadLocalRandom (the column picker) are added. Waterlogged is removed together with the waterlogged check, which could never matter for a grass block.
 // B8: the org.bukkit.Material import is removed. Its only use was the safeBlocks loop in checkColumn, which is now a Set lookup.
+// S4: Material is back (the exit check's blocked-top set), plus the collections the exit check builds and TimeUnit for the wait deadline in assignSpawn.
 import org.bukkit.HeightMap;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.WorldBorder;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -65,12 +73,14 @@ public class RSS_SpawnFunctions {
     // B4: without it, two different new players (or two events for one UUID) could each run a search against the same stale map and each register a spawn (bugs #2 and #20). Holding it across the check, the search and the write makes "does this player have a spawn? if not, find and register one" a single step.
     // B4: it is private on purpose. The only way in is assignSpawn, so nothing can write spawnMap for a new player without taking it.
     private final Object lock = new Object();
+    // S4: the only way in is tryRegister now (assignSpawn calls it). The lock no longer covers a search, only the check-and-register step, so it is held for microseconds instead of for a whole chunk-generating search.
 
     // B8: the two hard-coded constants B6 kept here (the attempt cap and the zone half-width) are deleted. They are the spawn.maxTries and protection.radius settings now, read from RandomServerSpawn through the static import (maxTries and protRadius).
 
     // Reads the live world border and snapshots it
     // B5: new (decision D4). The spawn area is always the live border, read again on every search, so a border resized at any time is followed. The old code cached worldRadius and worldMinX, worldMaxX, worldMinZ and worldMaxZ once in onEnable and never saw a resize.
     // B5: it reads the Bukkit border API, which belongs on the main thread. Until S4 moves the search there it still runs on the login thread, the same as the old world reads did (bug #13).
+    // S4: done (bug #13). The only callers are now RSS_BorderGuard (start and its refresh task, both on the main thread), so the login thread reads the published snapshot instead and never calls this.
     public BorderSnap liveBorder() {
         final WorldBorder border = serverWorld.getWorldBorder();
         final Location center = border.getCenter();
@@ -126,31 +136,8 @@ public class RSS_SpawnFunctions {
         return cell.isPassable() && !cell.isLiquid() && !unsafeBlocks.contains(cell.getType());
     }
 
-    // Searches for a safe, free spawn column inside the live border and returns it, or null when none was found
-    // B6: replaces findOriginSpawn (bugs #8 and #9). The old loop never ended when no column could pass (a small, crowded or no-safe-biome world), so the login thread hung while it held the registration lock, and it had no overlap gate (the old one never rejected anything). This version makes at most maxTries attempts. Each turn of the loop is one attempt: one randomColumn, one checkColumn and, when the column passes, one isFreeSpot.
-    // B6: a turn where checkColumn passes but isFreeSpot rejects still counts as an attempt, so the cap also bounds the work on a crowded border.
-    // B6: a failed search returns null, never a half result. assignSpawn then registers and saves nothing, the join handler leaves the default location alone, and that player's next join searches again (decision D3). The vanilla spawn is never saved as someone's spawn.
-    // B6: the border is read again on every attempt, as in B5, so a resize during the search is followed (decision D4). An empty border returns null at once without using an attempt, because no column can ever pass there. That path logs nothing, as before.
-    // B6: isFreeSpot gets a null excludeId on purpose. This search only runs for a player who has no entry yet, so there is no old entry of theirs to ignore. A re-roll of a stale spawn (B12) passes the owner's id instead.
-    // B6: interim limits that S4 removes. It still runs on the login thread, so it reads the border and the world off the main thread (bug #13), and assignSpawn still calls it while holding the registration lock. A failing search (up to maxTries attempts, each of which can generate a chunk) therefore holds back every other new player until it ends. S4 moves the world work to the main thread and deletes this method.
-    // B8: the cap is the spawn.maxTries setting now (default 25) instead of a hard-coded constant. It is read once at the start of the search, so the loop and the log message always agree even if the value were ever changed while a search runs.
-    public SpawnPos findSpawn() {
-        final int cap = maxTries;
-        for (int attempt = 0; attempt < cap; attempt++) {
-            final Bounds area = liveBorder().blocks();
-            if (area.isEmpty())
-                return null;
-
-            final int[] column = randomColumn(area);
-            final SpawnPos found = checkColumn(column[0], column[1]);
-            if (found != null && isFreeSpot(found, null))
-                return found;
-        }
-
-        // B6: the cap ran out, so say so once per failed search. This is the only trace an admin gets of a player who was not given a random spawn. It also covers a returning player with no saved row (decision D3), who is not moved and so does not get the default spawn either. The logger is the plugin's own, which is thread-safe, so logging from the login thread is fine. databaseManager is set before any event can reach this method (S1 boot order).
-        databaseManager.logger.warning("RandomServerSpawn found no free safe spawn after " + cap + " attempts inside the world border, so no random spawn was assigned and nothing was saved. A new player gets the default spawn for this session, and a returning player stays where they logged out. Their next join searches again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");
-        return null;
-    }
+    // S4: findSpawn is deleted (verdict V3, bug #13). It ran on the async login thread, read the world and the border from there, and held the registration lock for up to maxTries chunk-generating attempts. The same search now runs in RSS_SpawnPool on the main thread using async chunk loads, and the login thread only takes a finished spawn from the pool (assignSpawn below).
+    // S4: its attempt cap lives on as maxTries in the pool: after that many failed attempts in a row the pool pauses, and the warning it used to log is logged by the pool.
 
     // Returns true when the candidate is far enough from every saved spawn, ignoring the spawn of one player if excludeId is given
     // B6: replaces isNotExistingSpawn (bug #9). The old method compared the candidate with each saved spawn, but nothing ever read its answer (and since B5 nothing called it), so a new player could be placed inside another player's zone, where they cannot build. The search now honours the answer.
@@ -158,6 +145,7 @@ public class RSS_SpawnFunctions {
     // B6: pure integer math over spawnMap. It builds no Location and touches no world, so it is safe on any thread, and the concurrent map's iterator never throws while another thread adds an entry. A spawn added during the loop may or may not be seen. That is fine because assignSpawn holds the registration lock for the whole search, so no other registration can run at the same time.
     // B6: excludeId (nullable) is skipped. A re-roll of a stale spawn (B12) passes its owner's id so the owner's own old entry cannot block every column on a small border. A null excludeId skips nobody, because entry.id().equals(null) is false.
     // B6: p must not be null. The only caller passes the result of checkColumn after a null check.
+    // S4: the callers are now the pool's refill (main thread, with the candidate from checkColumn) and tryRegister (login thread, with a pooled candidate). Neither passes null, and the method is still pure int math, so both are fine.
     // B8: two rules now, both with settings. Rule 1 is the new spawn.minGap spacing: a candidate is rejected when it is closer than minGap blocks horizontally, meaning BOTH the X distance and the Z distance are below minGap (the larger of the two decides, the same way the protected zone cube works). The y difference is ignored on purpose, so two spawns cannot be stacked above each other. This is the plan's "closer than minGap horizontally", and the plan does not say which distance, so the cube-style one was chosen because it matches the zone test (see the ruling in the delivery notes).
     // B8: rule 2 is the old protected zone cube test, now with protection.radius instead of the hard-coded 16. Because loadSettings keeps minGap at least protRadius, rule 1 already covers every candidate rule 2 would reject, so rule 2 is only a safety net in case the two settings are ever out of step.
     public boolean isFreeSpot(SpawnPos p, UUID excludeId) {
@@ -186,39 +174,153 @@ public class RSS_SpawnFunctions {
         return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
     }
 
-    // Returns the player's saved spawn, or finds a new one, registers it in memory and queues it to be saved. Returns the existing entry untouched if there already is one.
-    // B4: new (bugs #2, #20, D3). Registration order is: memory first, then the database, so a second event for the same UUID in the window before the insert finishes already finds the entry and does not search again. The old code wrote memory only after the insert.
-    // B4: the check, the search and putIfAbsent all run while holding the lock, so two different new players are searched one after the other, and exactly one registration and one persist call happen per UUID.
-    // B4: interim limits that later tasks remove. The search runs on the login thread inside the lock (S4 moves world work to the main thread and the lock then only guards the registration). B6: findSpawn now has an attempt cap, so a world with no safe spot no longer hangs the search. The lock is still held for the whole search, so a failing search (up to maxTries attempts, each of which can generate a chunk) still holds back other new players until S4.
-    // B4: never call this with a null id (the join handler returns before it) and never from the main thread, because the search can take long.
-    public RSS_DatabaseManager.PlayerData assignSpawn(UUID id) {
+    // The exit check (decision D10 part 2): proves a player can walk out of the protected zone around a spawn
+    // S4: new. The zone around a saved spawn cannot be dug through by its owner, so a spawn at the bottom of an open-sky pit, in a ring of lava or on a pillar would trap them. The check walks four straight lines (north, east, south, west), each protRadius steps long (the first step that is outside the zone), and accepts the spawn as soon as ONE line is walkable. A walkable line is itself a path out, so a spawn that passes can never be a trap under these rules (the check is conservative: some free spots are rejected, for example a spawn with a tree trunk on all four lines).
+    // S4: the three rules below are constants, not settings, as the plan says. The names must not match any setting name, because this file static-imports the settings.
+    // S4: the highest step UP between two neighbouring columns. A player can step up one block without jumping.
+    private static final int exitStepUp = 1;
+
+    // S4: the largest drop DOWN between two neighbouring columns. Three blocks is the most a player can fall without taking damage.
+    private static final int exitDropMax = 3;
+
+    // S4: top blocks a walker may not step onto, because they hurt or kill
+    private static final Set<Material> exitBlockedTops = Collections.unmodifiableSet(EnumSet.of(Material.LAVA, Material.MAGMA_BLOCK, Material.CACTUS));
+
+    // S4: the four straight lines as {dx, dz}: north (z - 1), east (x + 1), south (z + 1), west (x - 1), in that fixed order
+    private static final int[][] exitDirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+
+    // True when the exit check applies to this spawn, false when its ground biome is in spawn.rayExemptBiomes
+    // S4: new. The exempt biomes are the tree-dense ones (decision D10), where trunks block the straight lines so often that the check would reject almost every spot. The minimum height rule still applies there. Main thread, chunk loaded (one biome read).
+    public boolean needsExitCheck(SpawnPos p) {
+        return !rayExemptBiomes.contains(serverWorld.getBiome(p.x(), p.y(), p.z()));
+    }
+
+    // The chunks the four lines read, as {chunkX, chunkZ}, the spawn's own chunk first. A plus shape: the chunk row and the chunk column through the spawn, out to protRadius blocks each way.
+    // S4: new. For protection.radius 16 this is always exactly 5 chunks (3 in the row, 3 in the column, one shared), for 24 it is 7. The pool loads and tickets exactly these chunks before checkExit runs. Pure int math (>> 4 floors, so negative coordinates are right), safe on any thread.
+    public List<int[]> exitChunks(SpawnPos p) {
+        final int reach = protRadius;
+        final int cx = p.x() >> 4;
+        final int cz = p.z() >> 4;
+        final int xLow = (p.x() - reach) >> 4;
+        final int xHigh = (p.x() + reach) >> 4;
+        final int zLow = (p.z() - reach) >> 4;
+        final int zHigh = (p.z() + reach) >> 4;
+
+        final List<int[]> plus = new ArrayList<>();
+        plus.add(new int[]{cx, cz});
+        for (int x = xLow; x <= xHigh; x++) {
+            if (x != cx)
+                plus.add(new int[]{x, cz});
+        }
+        for (int z = zLow; z <= zHigh; z++) {
+            if (z != cz)
+                plus.add(new int[]{cx, z});
+        }
+        return plus;
+    }
+
+    // Runs the exit check. Main thread, and every chunk from exitChunks must already be loaded and ticketed.
+    // S4: new. It NEVER loads a chunk: if any chunk of the plus is not loaded it returns false, which the pool counts as a miss. A synchronous chunk load here would stall the main thread, and an unloaded chunk could not be read honestly anyway.
+    // S4: the heightmap ignores leaves (MOTION_BLOCKING_NO_LEAVES) because a player walks under a canopy, while trunks still count. Counting leaves would reject almost every forest spot (the plan's sandbox model: 85% of columns at four trees per hundred columns). Whether this heightmap really skips leaves on 26.2 is a real-server check.
+    public boolean checkExit(SpawnPos p) {
+        for (int[] c : exitChunks(p)) {
+            if (!serverWorld.isChunkLoaded(c[0], c[1]))
+                return false;
+        }
+
+        final int reach = protRadius;
+        for (int[] dir : exitDirs) {
+            if (lineWalkable(p, dir[0], dir[1], reach))
+                return true;
+        }
+        return false;
+    }
+
+    // Walks one straight line of `reach` steps away from the spawn and says whether every step is walkable
+    // S4: new. A step is walkable when its column is at most exitStepUp above and at most exitDropMax below the previous column (the first step compares with the spawn's own ground), and its top block is not lava, magma or cactus. A column with no blocks at all reads as a huge drop and fails the line.
+    private boolean lineWalkable(SpawnPos p, int dx, int dz, int reach) {
+        int prevY = p.y();
+        for (int step = 1; step <= reach; step++) {
+            final int wx = p.x() + dx * step;
+            final int wz = p.z() + dz * step;
+            final int topY = serverWorld.getHighestBlockYAt(wx, wz, HeightMap.MOTION_BLOCKING_NO_LEAVES);
+
+            if (topY - prevY > exitStepUp || prevY - topY > exitDropMax)
+                return false;
+            if (exitBlockedTops.contains(serverWorld.getBlockAt(wx, topY, wz).getType()))
+                return false;
+
+            prevY = topY;
+        }
+        return true;
+    }
+
+    // Registers a pooled candidate for a player, if the player still has no spawn and the candidate is still valid. Never blocks, any thread.
+    // S4: new. Returns the entry now stored for the player: the new one when this call registered it, the existing one when the player already had a spawn (any existing entry counts as valid in S4, B12 swaps in a staleness test), or null when the candidate was rejected (outside the border now, or overlapping another saved spawn).
+    // S4: everything runs while holding the registration lock: the re-check, the spawnMap write and databaseManager.queueInsert. Keeping the queue call inside the SAME lock hold keeps the writer's order equal to the map's order (S2's ordering rule), and queueInsert never blocks, so holding the lock over it is safe.
+    // S4: the candidate was valid when the pool made it, but saved spawns may have been added since (another player took a nearby spot), so isFreeSpot runs again here. The border test is repeated for the same reason: the border may have shrunk after the pool handed the candidate out.
+    public RSS_DatabaseManager.PlayerData tryRegister(UUID id, SpawnPos cand) {
         synchronized (lock) {
-            // Another thread may have registered this player while this one waited for the lock, so check again inside it.
             final RSS_DatabaseManager.PlayerData existing = spawnMap.get(id);
             if (existing != null)
                 return existing;
 
-            // One search, locals only (B3), returned as whole blocks.
-            // B6: findSpawn replaces findOriginSpawn. It runs here, inside the lock, so its isFreeSpot gate always sees every registered spawn: two different new players are searched one after the other and the second one is checked against the first one's zone (bug #9).
-            final SpawnPos foundPos = findSpawn();
-
-            // B5: findSpawn returns null when the live border holds no whole block (a tiny or fractional border). Nothing is registered or saved then, the join handler leaves the default location alone, and the next join tries again (decision D3).
-            // B6: the same null path now also covers a search that used up its attempts, whether the columns were unsafe or all inside other players' zones. No entry is put in spawnMap and queueInsert is not called, so that player has no row and is searched again at their next join.
-            if (foundPos == null)
+            if (!borderGuard.snap().blocks().contains(cand.x(), cand.z()))
                 return null;
-            final RSS_DatabaseManager.PlayerData fresh = new RSS_DatabaseManager.PlayerData(id, foundPos.x(), foundPos.y(), foundPos.z());
+            if (!isFreeSpot(cand, id))
+                return null;
+
+            final RSS_DatabaseManager.PlayerData fresh = new RSS_DatabaseManager.PlayerData(id, cand.x(), cand.y(), cand.z());
 
             // Memory first. putIfAbsent never overwrites, so even if something wrote the entry without taking the lock, the existing entry wins and nothing is persisted twice.
             final RSS_DatabaseManager.PlayerData prior = spawnMap.putIfAbsent(id, fresh);
             if (prior != null)
                 return prior;
 
-            // Then persist, through the plugin's own writer thread (JDBC stays off the main and the login thread). It carries its own entry (B3).
-            // S2: replaces the Bukkit async task (V2). Bukkit ran saves on an unordered pool and cancelled pending ones at disable. queueInsert queues the save on the single RSS-DB thread, in the order it was called, and never blocks.
-            // S2: ordering rule, for this method and for every later writer of spawnMap (tryRegister in S4, the re-roll worker and respawn path in B12): the map write and queueInsert stay inside the SAME lock hold. Two registrations for one UUID could otherwise reach the queue in the opposite order from the map, and the database would keep the older spawn. queueInsert never blocks, so calling it while holding the lock is safe.
-            // S2: the plugin no longer has to be looked up with JavaPlugin.getPlugin here (B4 needed that for the scheduler), because the database manager owns its writer.
+            // Then persist, through the plugin's own writer thread, inside the same lock hold (S2's ordering rule).
             databaseManager.queueInsert(fresh);
             return fresh;
         }
+    }
+
+    // Returns the player's saved spawn, or takes a ready one from the pool, registers it in memory and queues it to be saved. Returns the existing entry untouched if there already is one, and null when no spawn could be given in time.
+    // S4: replaces assignSpawn(UUID) (verdict V3, bug #13, decision D3). It no longer searches. The pool already did the world work on the main thread, so this method only waits for a finished candidate, and it waits OUTSIDE the registration lock so one slow wait never holds back another login.
+    // S4: flow: existing entry wins. Otherwise take a candidate until the deadline (waitMs in total), then tryRegister it. If tryRegister rejects the candidate (another player took a nearby spot first), that candidate is dropped and another is taken. If another thread registered this player in the meantime, the unused candidate goes back to the pool so it is not wasted.
+    // S4: on timeout it returns null. Nothing is registered or saved, the join handler leaves the default location alone for that session, and the next join tries again (decision D3). The vanilla spawn is never saved as someone's spawn.
+    // S4: never call it from the main thread: the pool's take refuses to wait there, so a main-thread call would just fail.
+    public RSS_DatabaseManager.PlayerData assignSpawn(UUID id, long waitMs) {
+        // Lock-free fast path: a player who already has a spawn never touches the pool.
+        final RSS_DatabaseManager.PlayerData known = spawnMap.get(id);
+        if (known != null)
+            return known;
+
+        final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, waitMs));
+        boolean tried = false;
+        while (true) {
+            final long leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            // The first pass always asks the pool once (waitMs 0 means a plain poll), later passes stop at the deadline.
+            if (tried && leftMs <= 0)
+                break;
+
+            final SpawnPos cand = spawnPool.take(Math.max(0L, leftMs));
+            tried = true;
+            if (cand == null)
+                break;
+
+            final RSS_DatabaseManager.PlayerData result = tryRegister(id, cand);
+            if (result == null)
+                continue;
+
+            // The entry is ours when it holds the candidate's own spot. Otherwise another thread registered this player first, so the candidate is unused.
+            if (result.x() == cand.x() && result.y() == cand.y() && result.z() == cand.z())
+                return result;
+
+            spawnPool.giveBack(cand);
+            return result;
+        }
+
+        // S4: replaces the "found no free safe spawn after N attempts" line findSpawn logged. The pool logs the pause itself, this line names the player who went without.
+        databaseManager.logger.warning("RandomServerSpawn could not give player " + id + " a random spawn within " + waitMs + " ms because the spawn pool had no free safe spot ready, so nothing was saved. A new player gets the default spawn for this session and a returning player stays where they logged out. Their next join tries again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");
+        return null;
     }
 }

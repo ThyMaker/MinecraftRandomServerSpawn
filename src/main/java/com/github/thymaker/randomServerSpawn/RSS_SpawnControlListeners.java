@@ -57,9 +57,11 @@ public class RSS_SpawnControlListeners implements Listener {
 
         // B4: no entry yet (D3): find one, register it in memory and queue the row. assignSpawn re-checks under its lock, so two events for one UUID, or two different new players, give exactly one registration each.
         if (entry == null)
-            entry = functions.assignSpawn(joinId);
+            entry = functions.assignSpawn(joinId, takeWaitMs);
 
+        // S4: ruling, a file the plan's Task 11 file list does not name. assignSpawn now takes the longest wait in milliseconds (the spawn.takeWaitMs setting) because it waits for a ready spawn from the pool instead of searching. Task 16 (B12) uses the same call in its join table, so this is the call site's final form. This handler runs on the async login thread, which is exactly where the blocking wait belongs (never on the main thread).
         // B4: assignSpawn returns null from B6 on, when no safe spot was found. Nothing was saved then, so leave the default location alone and the next join tries again.
+        // S4: it also returns null now when the pool had no spawn ready within takeWaitMs.
         if (entry == null)
             return;
 

@@ -6,8 +6,12 @@
 spawn:
   # The closest two saved spawns may be to each other horizontally, in blocks (the larger of the X and Z distance). It must be at least protection.radius, otherwise it is raised to that.
   minGap: 64
-  # The most attempts one spawn search makes before it gives up. A player whose search fails gets the default spawn for that session, and the next join searches again.
+  # How many failed attempts in a row the spawn pool makes before it pauses for 30 seconds (an attempt picks a random spot inside the world border and checks it). While it is paused or has nothing ready, a new player gets the default spawn for that session and nothing is saved, and the next join tries again.
   maxTries: 25
+  # How many ready spawns the pool keeps in stock. The pool searches on the main thread using async chunk loads, so logins only take a finished spawn and never search themselves.
+  poolSize: 2
+  # The longest a joining player waits for a ready spawn, in milliseconds. After that they get the default spawn for that session, nothing is saved, and the next join tries again.
+  takeWaitMs: 5000
   # The lowest Y a spawn's ground block may have. This rejects river banks and pit or ravine floors below sea level. Set it at or below the world's minimum height (-64 in the default overworld) to turn the rule off, for example on a superflat world.
   minHeight: 63
   # Ground blocks a spawn may stand on. Block names such as GRASS_BLOCK (upper or lower case, an optional minecraft: prefix). Must not be empty.
@@ -32,7 +36,7 @@ spawn:
     - TAIGA
     - JUNGLE
     - SAVANNA
-  # Tree-dense biomes where the walk-out check for a spawn will be skipped. Not used yet, it takes effect in a later update. An empty list [] means the check applies in every biome.
+  # Tree-dense biomes where the walk-out check for a spawn is skipped. The check makes sure a player can walk out of the protected zone in at least one straight line (north, east, south or west), so a spawn at the bottom of a pit or inside a ring of lava is rejected. In the biomes listed here trunks block those lines too often, so the check is not made (the minimum height still applies). An empty list [] means the check applies in every biome.
   rayExemptBiomes:
     - FOREST
     - DARK_FOREST
@@ -40,7 +44,7 @@ spawn:
     - TAIGA
 
 protection:
-  # The half-width of a protected spawn zone in blocks (the zone reaches one block less than this in every direction). Used for spawn spacing now. The block, piston and explosion protection still uses a fixed 16 until a later update.
+  # The half-width of a protected spawn zone in blocks (the zone reaches one block less than this in every direction). Used for spawn spacing and as the length of the walk-out check. The block, piston and explosion protection still uses a fixed 16 until a later update.
   radius: 16
   # The permission that lets a player ignore spawn protection. Not used yet, it takes effect in a later update.
   bypassPermission: randomserverspawn.bypass

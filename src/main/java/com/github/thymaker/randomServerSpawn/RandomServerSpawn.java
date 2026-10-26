@@ -43,6 +43,9 @@ public final class RandomServerSpawn extends JavaPlugin {
     private static final int defProtRadius = 16;
     private static final int defGraceTicks = 200;
     private static final int defMinHeight = 63;
+    // S4: defaults of the two pool settings (decision D4: poolSize 2, takeWaitMs 5000).
+    private static final int defPoolSize = 2;
+    private static final int defTakeWaitMs = 5000;
     private static final String defBypassPerm = "randomserverspawn.bypass";
     private static final Set<Material> defSafeBlocks = Collections.unmodifiableSet(new LinkedHashSet<>(List.of(Material.GRASS_BLOCK)));
     private static final Set<Material> defUnsafeBlocks = Collections.unmodifiableSet(new LinkedHashSet<>(List.of(Material.FIRE, Material.SOUL_FIRE, Material.SWEET_BERRY_BUSH, Material.COBWEB, Material.POWDER_SNOW, Material.WITHER_ROSE, Material.NETHER_PORTAL, Material.END_PORTAL, Material.END_GATEWAY)));
@@ -86,10 +89,20 @@ public final class RandomServerSpawn extends JavaPlugin {
     // B8: spawn.rayExemptBiomes (decision D10), the biomes where the walk-out exit check is skipped because they are tree-dense. Loaded now, used by the spawn pool in S4. An empty list is valid and means the exit check applies everywhere.
     public static volatile Set<Biome> rayExemptBiomes = defRayExempt;
 
+    // S4: spawn.poolSize, how many ready spawns the pool keeps in stock (decision D4, default 2). New settings read once by loadSettings, like the others.
+    public static volatile int poolSize = defPoolSize;
+
+    // S4: spawn.takeWaitMs, the longest a login waits for a ready spawn, in milliseconds (decision D4, default 5000). After that the player gets the default spawn for the session and nothing is saved.
+    public static volatile int takeWaitMs = defTakeWaitMs;
+
     // Variables of classes
     public static RSS_SpawnFunctions functions = new RSS_SpawnFunctions();
     public RSS_SpawnControlListeners listeners = new RSS_SpawnControlListeners(this);
     public static RSS_DatabaseManager databaseManager;
+
+    // S4: the border snapshot holder and the spawn pool, shared singletons created in onEnable. They are volatile because the login thread reads spawnPool and borderGuard through RSS_SpawnFunctions while the main thread created them.
+    public static volatile RSS_BorderGuard borderGuard;
+    public static volatile RSS_SpawnPool spawnPool;
 
     // Map of every saved spawn, keyed by player UUID, loaded from and mirrored to the player.db file
     // B2: replaces the plain ArrayList playerDataList (bug #4). The list was written by async load and insert tasks while 9 listener loops read it on other threads, which can throw ConcurrentModificationException inside an event handler, and a handler that throws never cancels its event, so protection would be skipped.
@@ -149,8 +162,18 @@ public final class RandomServerSpawn extends JavaPlugin {
             return;
         }
 
+        // S4: the border guard and the spawn pool (verdict V3, bug #13). Built, linked and started HERE, before the listeners are registered, so no join event can ever reach a handler while spawnPool or the border snapshot is still missing.
+        // S4: ruling, deviates from the plan's order. The plan registers the listeners first and creates the guard and pool after, which leaves a small window in which a join would hit a null spawnPool. Creating them first costs nothing (the listeners were already registered last so that the map is loaded, and that guarantee is kept).
+        // S4: the guard starts before the pool because the pool's first attempt reads the guard's snapshot. attach() links them after construction so neither needs the other to exist first.
+        borderGuard = new RSS_BorderGuard(this, functions);
+        spawnPool = new RSS_SpawnPool(this, functions, borderGuard::snap);
+        borderGuard.attach(spawnPool);
+        borderGuard.start();
+        spawnPool.start();
+
         // Player Spawn listener
         // S1: registered synchronously and last, so every event after onEnable sees a fully loaded map (V4). It registers the existing 'listeners' field. The old code built a second 'new RSS_SpawnControlListeners(this)' here and left the field unused (bug #22), so there were two instances and only the second was ever active.
+        // S4: "last" now means after the guard and the pool too, see above.
         getServer().getPluginManager().registerEvents(listeners, this);
     }
 
@@ -163,6 +186,9 @@ public final class RandomServerSpawn extends JavaPlugin {
         final int newTries = readInt(cfg, "spawn.maxTries", defMaxTries, true);
         final int newRadius = readInt(cfg, "protection.radius", defProtRadius, true);
         final int newGrace = readInt(cfg, "rescue.graceTicks", defGraceTicks, true);
+        // S4: the two pool settings, both must be positive whole numbers like the other counts (a pool of 0 or a wait of 0 would make every new login fail).
+        final int newPool = readInt(cfg, "spawn.poolSize", defPoolSize, true);
+        final int newWait = readInt(cfg, "spawn.takeWaitMs", defTakeWaitMs, true);
 
         // B8: two protected zones may not overlap, so the gap must be at least the radius. When it is not, the plan says to fall back to the default, but the default (64) is itself too small if protection.radius was raised above it, so the fallback is the larger of the two.
         int newGap = readInt(cfg, "spawn.minGap", defMinGap, true);
@@ -205,8 +231,10 @@ public final class RandomServerSpawn extends JavaPlugin {
         unsafeBlocks = newUnsafeBlocks;
         safeBiomes = newSafeBiomes;
         rayExemptBiomes = newRayExempt;
+        poolSize = newPool;
+        takeWaitMs = newWait;
 
-        getLogger().info("Settings loaded: maxTries=" + maxTries + ", minGap=" + minGap + ", protectionRadius=" + protRadius + ", minHeight=" + minHeight + ", graceTicks=" + graceTicks + ", safeBlocks=" + safeBlocks.size() + ", unsafeBlocks=" + unsafeBlocks.size() + ", safeBiomes=" + safeBiomes.size() + ", rayExemptBiomes=" + rayExemptBiomes.size() + ".");
+        getLogger().info("Settings loaded: maxTries=" + maxTries + ", minGap=" + minGap + ", protectionRadius=" + protRadius + ", minHeight=" + minHeight + ", graceTicks=" + graceTicks + ", safeBlocks=" + safeBlocks.size() + ", unsafeBlocks=" + unsafeBlocks.size() + ", safeBiomes=" + safeBiomes.size() + ", rayExemptBiomes=" + rayExemptBiomes.size() + ", poolSize=" + poolSize + ", takeWaitMs=" + takeWaitMs + ".");
     }
 
     // Reads one whole-number setting, or the default (with a warning) when it is present but not a whole number or not allowed
@@ -288,6 +316,22 @@ public final class RandomServerSpawn extends JavaPlugin {
         // S3: the null check covers a boot that failed before the database manager was built. S1 calls disablePlugin from inside onEnable when the database boot fails, and that runs this method too. In that case the manager exists, its writer is idle and its pool is either unopened (the pool itself failed to start) or open with nothing in use (a SQL failure during the load), and shutdown() closes either without error.
         // S3: databaseManager is deliberately not set back to null. A join that is still running on another thread can then reach queueInsert, which logs the row instead of causing a NullPointerException.
         // S3: when Task 11 adds the border guard and the spawn pool, borderGuard.stop() and then spawnPool.stop() go BEFORE this call, so no new save is queued after the flush starts.
+        // S4: done. Guard first (cancels its refresh timer), then the pool (removes its chunk tickets, cancels its pause task, empties its queue), then the database flush. The guard and the pool are null when the boot failed before they were built.
+        // S4: each stop is wrapped on its own so a failure in one can never skip the database flush below, which would lose queued saves. A failure is logged with its stack trace.
+        if (borderGuard != null) {
+            try {
+                borderGuard.stop();
+            } catch (RuntimeException e) {
+                getLogger().log(Level.SEVERE, "RandomServerSpawn could not stop its border guard cleanly.", e);
+            }
+        }
+        if (spawnPool != null) {
+            try {
+                spawnPool.stop();
+            } catch (RuntimeException e) {
+                getLogger().log(Level.SEVERE, "RandomServerSpawn could not stop its spawn pool cleanly.", e);
+            }
+        }
         if (databaseManager != null)
             databaseManager.shutdown();
     }
