@@ -62,8 +62,19 @@ public class RSS_SpawnControlListeners implements Listener {
         // S4: ruling, a file the plan's Task 11 file list does not name. assignSpawn now takes the longest wait in milliseconds (the spawn.takeWaitMs setting) because it waits for a ready spawn from the pool instead of searching. Task 16 (B12) uses the same call in its join table, so this is the call site's final form. This handler runs on the async login thread, which is exactly where the blocking wait belongs (never on the main thread).
         // B4: assignSpawn returns null from B6 on, when no safe spot was found. Nothing was saved then, so leave the default location alone and the next join tries again.
         // S4: it also returns null now when the pool had no spawn ready within takeWaitMs.
-        if (entry == null)
+        // S4: border fix (death loop after a border shrink). No random spawn means the player keeps the default location: the world spawn for a new player, their logout position for a returning one. If that spot is outside the world border, border damage kills them and they come straight back, so they are placed on the surface at the world origin instead, for this session only. Nothing is saved, and the next join tries for a random spawn again. A default location that is inside the border, or in another world, is left alone as before.
+        // S4: this runs on the async login thread. borderFallback reads only the published snapshots and the event's own location, so it touches no world API.
+        if (entry == null) {
+            final Location landing = functions.borderFallback(event.getSpawnLocation());
+            if (landing != null) {
+                event.setSpawnLocation(landing);
+
+                // The join event sends the BORDER text (decision D7, the "join fallback" case).
+                movedIds.put(joinId, MoveKind.BORDER);
+                plugin.getLogger().warning("RandomServerSpawn could not give player " + joinId + " a random spawn, and their default location is outside the world border, so they were placed on the surface at the world origin for this session. Nothing was saved, and their next join tries a random spawn again.");
+            }
             return;
+        }
 
         // B4: only a new player is moved to the spawn (bug #2: the old code moved a returning player who simply had no row, away from their logout position). A returning player keeps their location and the entry just becomes their respawn point when they have no bed. B12 adds the rule for logout positions outside the world border.
         if (event.isNewPlayer()) {
@@ -82,8 +93,11 @@ public class RSS_SpawnControlListeners implements Listener {
         final MoveKind kind = movedIds.remove(event.getPlayer().getUniqueId());
 
         // B4: BORDER is not produced until B12, which adds its own branch and text here.
+        // S4: border fix. The join fallback produces BORDER now, so the branch and its text (RSS_SpawnFunctions.msgBorder, the D7 text) are here. B12 reuses both.
         if (kind == MoveKind.SPAWN)
             event.getPlayer().sendMessage(RSS_SpawnFunctions.msgSpawn);
+        else if (kind == MoveKind.BORDER)
+            event.getPlayer().sendMessage(RSS_SpawnFunctions.msgBorder);
     }
 
     // Clears a leftover mark when a player leaves
@@ -101,6 +115,14 @@ public class RSS_SpawnControlListeners implements Listener {
             final RSS_DatabaseManager.PlayerData ownSpawn = spawnMap.get(event.getPlayer().getUniqueId());
             if (ownSpawn != null)
                 event.setRespawnLocation(functions.toLocation(ownSpawn));
+
+            // S4: border fix (death loop after a border shrink). The spot chosen above is the player's saved spawn, or the vanilla respawn at the world spawn when they have none. After a shrink either can be outside the border, so a player would respawn, take border damage, die, and respawn at the same place forever. When the spot is outside the border they respawn on the surface at the world origin instead.
+            // S4: temporary by design: nothing is saved and the player's row is kept as it is, so Task 16 (B12) can still re-roll a stale spawn. No message is sent on respawn (decision D7). Bed and anchor respawns are not touched here, they are Task 16's rule R3. Main thread, so the snapshot reads are all there is to it.
+            final Location landing = functions.borderFallback(event.getRespawnLocation());
+            if (landing != null) {
+                event.setRespawnLocation(landing);
+                plugin.getLogger().warning("Respawn location of player " + event.getPlayer().getUniqueId() + " was outside the world border, so they respawned on the surface at the world origin instead. Nothing was saved.");
+            }
         }
     }
 

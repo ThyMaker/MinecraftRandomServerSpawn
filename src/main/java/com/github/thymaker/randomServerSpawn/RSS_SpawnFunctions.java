@@ -69,6 +69,10 @@ public class RSS_SpawnFunctions {
     // B4: one shared constant, so the listener never repeats a text literal and B12 can add msgBorder (the BORDER text) next to it. Fixes the typo the old literal had ("Your have been spawned", bug #22).
     public static final String msgSpawn = "You have been spawned at a random location. You will spawn here by default when you do not have a bed or respawn anchor.";
 
+    // The text a player sees when they were moved back inside the world border (the BORDER text of decision D7, verbatim)
+    // S4: border fix. Added here, one task ahead of B12 (Task 16), which planned to add it next to msgSpawn. The join fallback below is one of the two places D7 says it is sent, so it is needed now. B12 only has to use it.
+    public static final String msgBorder = "The world border changed, so you were moved back inside it.";
+
     // The one registration lock: every write to spawnMap for a player who does not have an entry yet happens while holding it
     // B4: without it, two different new players (or two events for one UUID) could each run a search against the same stale map and each register a spawn (bugs #2 and #20). Holding it across the check, the search and the write makes "does this player have a spawn? if not, find and register one" a single step.
     // B4: it is private on purpose. The only way in is assignSpawn, so nothing can write spawnMap for a new player without taking it.
@@ -172,6 +176,23 @@ public class RSS_SpawnFunctions {
     // B2: it returns a new Location on every call, so nothing else holds a reference that another thread could change with set().
     public Location toLocation(RSS_DatabaseManager.PlayerData d) {
         return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
+    }
+
+    // The temporary landing for a player the plugin cannot place at a random spawn, when the spot they would get is outside the world border
+    // S4: border fix (death loop after a border shrink). When no random spawn can be found, a player ends up at the vanilla default: the world spawn (join, respawn without a row) or their old position. After a shrink that spot can be outside the border, where border damage kills them and the respawn puts them straight back, forever. This returns the surface at the world origin instead, so the player lands inside the border.
+    // S4: it returns null, meaning "leave the player's location alone", when the target is not in the overworld (the border does not apply there), when the target is already inside the border (nothing to fix), or when no landing exists (the origin column is outside the border or empty, see RSS_BorderGuard.originLanding).
+    // S4: temporary by design: nothing is registered or saved, so the next join tries for a real random spawn again. Task 16 (B12) replaces the callers with the full rescue and uses this landing as its last tier.
+    // S4: safe on any thread. It reads only the published snapshots and builds a Location, so the async login thread may call it. The target's world is compared by reference, which is a plain getter and not a world read.
+    public Location borderFallback(Location target) {
+        if (target == null || target.getWorld() != serverWorld)
+            return null;
+        if (!borderGuard.snap().outside(target.getX(), target.getZ()))
+            return null;
+
+        final RSS_BorderGuard.PointD landing = borderGuard.originLanding();
+        if (landing == null)
+            return null;
+        return new Location(serverWorld, landing.x(), landing.y(), landing.z());
     }
 
     // The exit check (decision D10 part 2): proves a player can walk out of the protected zone around a spawn

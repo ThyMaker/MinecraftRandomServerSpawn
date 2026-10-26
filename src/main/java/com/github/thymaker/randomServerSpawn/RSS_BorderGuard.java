@@ -1,14 +1,18 @@
 package com.github.thymaker.randomServerSpawn;
 
 import org.bukkit.Bukkit;
+import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.scheduler.BukkitTask;
+
+import java.util.logging.Level;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
 // Keeps an immutable snapshot of the world border and of the world spawn, readable from any thread
 // S4: new file (verdict V3, bug #13). The login thread must not read the border (a Bukkit world API call), but it needs to know whether a pooled spawn is still inside it. The guard reads the live border on the main thread and publishes it as an immutable BorderSnap, which any thread can read.
 // S4: this is the snapshot holder only. B12 (Task 16) adds the border events, the rescue, the damage guard and the re-roll worker to this same class.
+// S4: border fix. The guard also keeps a snapshot of the surface at the world origin (originLanding), the temporary landing for a player who cannot be given a random spawn (see RSS_SpawnFunctions.borderFallback).
 public class RSS_BorderGuard {
 
     // A point in the world as plain numbers, so the snapshot holds no Bukkit objects
@@ -30,6 +34,24 @@ public class RSS_BorderGuard {
 
     // The repeating refresh task, kept so stop() can cancel it
     private BukkitTask refreshTask;
+
+    // The world origin column the temporary fallback lands on: block (0, 0), standing at its centre (the same centring as toLocation)
+    // S4: border fix. Fixed on purpose: the request is "the world origin", not the border centre.
+    private static final double originX = 0.5;
+    private static final double originZ = 0.5;
+
+    // The latest landing on the surface at the world origin, as plain numbers. Null until the first read, and null while the origin column is empty.
+    // S4: border fix. Written on the main thread only, read on any thread. The surface height needs a world read, which the login thread must not do, so the main thread reads it ahead of time and the login thread reads this.
+    private volatile PointD originNow;
+
+    // Main thread only: true while the origin chunk is being loaded, so only one load is ever requested
+    private boolean originLoading;
+
+    // Main thread only: true after the "world origin and world spawn are both outside the border" warning was logged, so it is logged once per episode and not every 5 seconds
+    private boolean originWarned;
+
+    // Set by stop(), so a late chunk callback does nothing after the plugin is disabled
+    private volatile boolean stopped;
 
     public RSS_BorderGuard(RandomServerSpawn plugin, RSS_SpawnFunctions fn) {
         this.plugin = plugin;
@@ -58,10 +80,18 @@ public class RSS_BorderGuard {
         }
 
         refreshTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> refresh(), refreshTicks, refreshTicks);
+
+        // S4: border fix. The first origin landing is requested here, so it is usually ready before the first player joins. The fallback is a safety net, so a failure to read it must never stop the plugin from enabling.
+        try {
+            refreshOrigin();
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn could not read the world origin for its border fallback. The fallback is unavailable until the next refresh.", e);
+        }
     }
 
     // Stops the refresh timer. Main thread, from onDisable. Safe to call twice.
     public void stop() {
+        stopped = true;
         if (refreshTask != null) {
             refreshTask.cancel();
             refreshTask = null;
@@ -76,6 +106,16 @@ public class RSS_BorderGuard {
     // The latest world spawn. Any thread. B12 uses it as a fallback landing for players outside a shrunk border.
     public PointD worldSpawn() {
         return spawnNow;
+    }
+
+    // The temporary landing on the surface at the world origin, or null when there is none. Any thread.
+    // S4: border fix. It is checked against the CURRENT border snapshot on every read, so a landing that was valid when it was measured is never handed out after the border moved away from the origin. Null means "no safe fallback": the origin column is outside the border, or it is empty (void), or it has not been read yet.
+    // S4: the height is the column's highest motion-blocking block plus one (the same rule the spawn pool uses), measured by refreshOrigin. It is not checked for hazards: the plan treats this fallback as a last resort for a degenerate border that the owner should fix.
+    public PointD originLanding() {
+        final PointD landing = originNow;
+        if (landing == null)
+            return null;
+        return snapNow.outside(landing.x(), landing.z()) ? null : landing;
     }
 
     // Publishes a new border snapshot and tells the pool. Main thread.
@@ -93,6 +133,77 @@ public class RSS_BorderGuard {
     private void refresh() {
         spawnNow = readSpawn();
         publish(fn.liveBorder());
+
+        // S4: border fix. Re-measure the origin surface with every refresh. An exception here must not stop the repeating task from doing its main job above, which is why it is caught on its own.
+        try {
+            refreshOrigin();
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn could not refresh the world origin for its border fallback.", e);
+        }
+    }
+
+    // Measures the surface at the world origin, loading its chunk first only when there is nothing to go on. Main thread.
+    // S4: border fix. Cheap in the normal case: when the origin chunk is loaded it is a single height read. When the chunk is not loaded and a landing is already known, the known value is kept (an unloaded chunk cannot change). Only when nothing is known yet does it request the chunk, once, and the answer is read in the callback on the main thread. It takes no chunk ticket, so it can never collide with the spawn pool's one-ticket-per-chunk rule on a small border, where the pool's candidates crowd around the origin.
+    // S4: it also logs, once per episode, the one case nothing can fix: both the world spawn and the world origin are outside the border, so a player who cannot get a random spawn has no safe landing at all. That is a border set up wrongly, and the admin needs to know.
+    private void refreshOrigin() {
+        final RSS_SpawnFunctions.BorderSnap now = snapNow;
+        final boolean originOut = now.outside(originX, originZ);
+        final PointD spawn = spawnNow;
+        final boolean spawnOut = now.outside(spawn.x(), spawn.z());
+
+        if (originOut && spawnOut) {
+            if (!originWarned) {
+                originWarned = true;
+                plugin.getLogger().warning("The world border excludes both the world spawn and the world origin, so RandomServerSpawn has no fallback landing. A player who cannot be given a random spawn will be placed at the default spawn outside the border, where border damage can kill them over and over. Move or enlarge the world border so it contains the world origin (0, 0).");
+            }
+        } else {
+            originWarned = false;
+        }
+
+        // The origin is outside the border, so it cannot be a landing (originLanding also refuses it on every read).
+        if (originOut)
+            return;
+
+        if (serverWorld.isChunkLoaded(0, 0)) {
+            originNow = readOrigin();
+            return;
+        }
+
+        if (originNow != null || originLoading)
+            return;
+
+        originLoading = true;
+        serverWorld.getChunkAtAsync(0, 0).whenComplete((chunk, err) -> onMain(() -> {
+            originLoading = false;
+            if (err == null)
+                originNow = readOrigin();
+        }));
+    }
+
+    // Reads the surface at the world origin and returns it as a landing, or null when the column is empty (void). Main thread, normally with the chunk loaded.
+    private PointD readOrigin() {
+        final int groundY = serverWorld.getHighestBlockYAt(0, 0, HeightMap.MOTION_BLOCKING);
+
+        // An empty column reads as one block below the world, which would put the player at the bottom of the void.
+        if (groundY < serverWorld.getMinHeight())
+            return null;
+        return new PointD(originX, groundY + 1, originZ);
+    }
+
+    // Runs a task on the main thread: directly when already there, otherwise through the scheduler. Does nothing once the guard is stopped.
+    // S4: border fix. Same pattern as the spawn pool's onMain: a chunk future may complete on any thread.
+    private void onMain(Runnable task) {
+        if (stopped)
+            return;
+        if (Bukkit.isPrimaryThread()) {
+            task.run();
+            return;
+        }
+        try {
+            Bukkit.getScheduler().runTask(plugin, task);
+        } catch (RuntimeException e) {
+            // The plugin was disabled meanwhile, so dropping the task is safe.
+        }
     }
 
     // Reads the overworld spawn point as plain numbers. Main thread.
