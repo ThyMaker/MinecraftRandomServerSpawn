@@ -178,21 +178,32 @@ public class RSS_SpawnFunctions {
         return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
     }
 
-    // The temporary landing for a player the plugin cannot place at a random spawn, when the spot they would get is outside the world border
-    // S4: border fix (death loop after a border shrink). When no random spawn can be found, a player ends up at the vanilla default: the world spawn (join, respawn without a row) or their old position. After a shrink that spot can be outside the border, where border damage kills them and the respawn puts them straight back, forever. This returns the surface at the world origin instead, so the player lands inside the border.
-    // S4: it returns null, meaning "leave the player's location alone", when the target is not in the overworld (the border does not apply there), when the target is already inside the border (nothing to fix), or when no landing exists (the origin column is outside the border or empty, see RSS_BorderGuard.originLanding).
-    // S4: temporary by design: nothing is registered or saved, so the next join tries for a real random spawn again. Task 16 (B12) replaces the callers with the full rescue and uses this landing as its last tier.
-    // S4: safe on any thread. It reads only the published snapshots and builds a Location, so the async login thread may call it. The target's world is compared by reference, which is a plain getter and not a world read.
-    public Location borderFallback(Location target) {
+    // Where a player was put by the border fallback, and which step of the fallback order put them there
+    // S4: border fix 2. A small immutable record so the join and respawn handlers can word their log line for the step that was used (the world spawn, or the surface at the world origin) without asking the guard a second time. atOrigin is false for the world spawn.
+    public record Landing(Location where, boolean atOrigin) {}
+
+    // The temporary landing for a player who cannot be placed at a random spawn that is inside the world border
+    // S4: border fix (death loop after a border shrink). When no usable random spawn exists, a player ends up at a spot the server picked: the world spawn (new player at join, respawn without a row), their logout position (returning player without a row), or a saved spawn left outside by a shrink. After a shrink that spot can be outside the border, where border damage kills them and the respawn puts them straight back, forever.
+    // S4: border fix 2 (the three-step order the owner asked for). Steps one and two happen here and step three in the guard: (1) a random spawn inside the border is used as it is, so a target inside the border returns null and the caller keeps it. (2) A target outside the border goes to the WORLD SPAWN when the world spawn is inside the border. (3) Only when the world spawn is outside the border too does the player go to the surface at the WORLD ORIGIN. The origin is never used while the world spawn is inside the border. The first version of this method skipped step two and sent every player to the origin.
+    // S4: it returns null, meaning "leave the player's location alone", when the target is not in the overworld (the border does not apply there), when the target is already inside the border (nothing to fix), or when neither landing exists (the world spawn and the origin are both outside the border, or the origin column is empty, see RSS_BorderGuard).
+    // S4: temporary by design: nothing is registered or saved, so the next join tries for a real random spawn again. Task 16 (B12) uses the same two landings as the last steps of its rescue, respawn and join rules.
+    // S4: safe on any thread. It reads only the published snapshots and builds Locations, so the async login thread may call it. The target's world is compared by reference, which is a plain getter and not a world read. The border is read once for the target test and once inside each landing, and each read is a valid snapshot of its moment, so a border published in between can only make the answer one that was right a moment ago.
+    public Landing borderFallback(Location target) {
         if (target == null || target.getWorld() != serverWorld)
             return null;
         if (!borderGuard.snap().outside(target.getX(), target.getZ()))
             return null;
 
-        final RSS_BorderGuard.PointD landing = borderGuard.originLanding();
-        if (landing == null)
+        // Step two: the world spawn, centred on its block, when it is inside the border
+        final RSS_BorderGuard.PointD spot = borderGuard.spawnLanding();
+        if (spot != null)
+            return new Landing(new Location(serverWorld, spot.x(), spot.y(), spot.z()), false);
+
+        // Step three: the world spawn is outside the border (spawnLanding was null), so the surface at the world origin is the last resort
+        final RSS_BorderGuard.PointD origin = borderGuard.originLanding();
+        if (origin == null)
             return null;
-        return new Location(serverWorld, landing.x(), landing.y(), landing.z());
+        return new Landing(new Location(serverWorld, origin.x(), origin.y(), origin.z()), true);
     }
 
     // The exit check (decision D10 part 2): proves a player can walk out of the protected zone around a spawn

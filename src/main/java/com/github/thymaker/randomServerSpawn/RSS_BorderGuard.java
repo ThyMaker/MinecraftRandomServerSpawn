@@ -13,6 +13,7 @@ import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 // S4: new file (verdict V3, bug #13). The login thread must not read the border (a Bukkit world API call), but it needs to know whether a pooled spawn is still inside it. The guard reads the live border on the main thread and publishes it as an immutable BorderSnap, which any thread can read.
 // S4: this is the snapshot holder only. B12 (Task 16) adds the border events, the rescue, the damage guard and the re-roll worker to this same class.
 // S4: border fix. The guard also keeps a snapshot of the surface at the world origin (originLanding), the temporary landing for a player who cannot be given a random spawn (see RSS_SpawnFunctions.borderFallback).
+// S4: border fix 2 (the three-step fallback order). The guard now also answers "where is the world spawn, if it is inside the border" (spawnLanding), next to "where is the world origin surface, if it is inside the border" (originLanding). RSS_SpawnFunctions.borderFallback picks between them in the order the owner asked for: a random spawn inside the border first, then the world spawn when it is inside, and the world origin only when the world spawn is outside.
 public class RSS_BorderGuard {
 
     // A point in the world as plain numbers, so the snapshot holds no Bukkit objects
@@ -103,12 +104,34 @@ public class RSS_BorderGuard {
         return snapNow;
     }
 
-    // The latest world spawn. Any thread. B12 uses it as a fallback landing for players outside a shrunk border.
+    // The latest world spawn exactly as the server reports it (a block corner). Any thread.
+    // S4: border fix 2. The fallback does not use this raw point as a landing, because a player standing on a block corner overlaps four columns. It uses spawnLanding below, which is this point centred on its block and checked against the border.
     public PointD worldSpawn() {
         return spawnNow;
     }
 
+    // Centres a block coordinate on its block, for example 14 becomes 14.5 and -3 becomes -2.5 (block -3 spans -3 up to -2)
+    // S4: border fix 2. The same centring toLocation uses for saved spawns (x + 0.5), written with floor so a negative or fractional value still lands in the middle of the block it belongs to.
+    private static double centre(double v) {
+        return Math.floor(v) + 0.5;
+    }
+
+    // The landing at the world spawn, or null when the world spawn is outside the world border. Any thread.
+    // S4: border fix 2 (step two of the fallback order: a random spawn inside the border, else the world spawn when it is inside). The point is centred on its block and tested with the exact double test (the one that decides a player is outside), against the CURRENT snapshot on every read, so a spawn that was inside when it was read is never handed out after the border moved away from it.
+    // S4: the height is the world spawn's own y, as the server reports it. It is not re-measured: a world spawn is a point the server owner chose and vanilla places players there without checking it either.
+    // S4: a null result is exactly the "world spawn is outside the border" condition. borderFallback only reaches for the world origin when this returns null, which is how "the origin is used only if the world spawn is outside the border" is enforced.
+    public PointD spawnLanding() {
+        final PointD spawn = spawnNow;
+        if (spawn == null)
+            return null;
+
+        final double landX = centre(spawn.x());
+        final double landZ = centre(spawn.z());
+        return snapNow.outside(landX, landZ) ? null : new PointD(landX, spawn.y(), landZ);
+    }
+
     // The temporary landing on the surface at the world origin, or null when there is none. Any thread.
+    // S4: border fix 2. This is the LAST step of the fallback order. borderFallback only asks for it when the world spawn is outside the border (spawnLanding returned null), so a world spawn inside the border is never passed over for the origin.
     // S4: border fix. It is checked against the CURRENT border snapshot on every read, so a landing that was valid when it was measured is never handed out after the border moved away from the origin. Null means "no safe fallback": the origin column is outside the border, or it is empty (void), or it has not been read yet.
     // S4: the height is the column's highest motion-blocking block plus one (the same rule the spawn pool uses), measured by refreshOrigin. It is not checked for hazards: the plan treats this fallback as a last resort for a degenerate border that the owner should fix.
     public PointD originLanding() {
@@ -149,7 +172,8 @@ public class RSS_BorderGuard {
         final RSS_SpawnFunctions.BorderSnap now = snapNow;
         final boolean originOut = now.outside(originX, originZ);
         final PointD spawn = spawnNow;
-        final boolean spawnOut = now.outside(spawn.x(), spawn.z());
+        // S4: border fix 2. Tested at the centred landing point, the same point spawnLanding tests, so this warning appears exactly when borderFallback has no world spawn landing AND no origin landing to offer (a corner just outside the border can have its centre inside).
+        final boolean spawnOut = now.outside(centre(spawn.x()), centre(spawn.z()));
 
         if (originOut && spawnOut) {
             if (!originWarned) {
