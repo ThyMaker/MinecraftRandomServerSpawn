@@ -31,6 +31,10 @@ public final class RandomServerSpawn extends JavaPlugin {
     // World variables for accessing coordinates
     public static World serverWorld;
 
+    // The id of the overworld as text, set once in onEnable and read by the database code
+    // B7: new (bug #14, plan Task 12). Every saved row stores it in the world column, and the loader only reads rows whose world column equals it, so spawns saved in a replaced world are never loaded into a new one. It is cached here because the writer thread and the login threads must never call the world (a Bukkit API call off the main thread). It is written once on the main thread before the database boot and read from other threads, so it is volatile.
+    public static volatile String worldKey;
+
     // B5: deleted worldRadius, worldMinX, worldMaxX, worldMinZ and worldMaxZ (decision D4). They were computed once in onEnable, so a border resized later was never followed. The search now reads the live border on every attempt (RSS_SpawnFunctions.liveBorder).
 
     // B3: deleted the shared scratch statics x, y, z, safeBlockLocation, safeBlockLocationPlueOne, safeBlockLocationPlueTwo, foundBlock, foundBiome and playerID (bug #3). Every search and every async save wrote and read them, so two new players joining in the same tick could overwrite each other's coordinates and id: the first player was never saved (confirmed in the review simulation) and, if two join handlers ever overlap, a search could walk another player's column. The search now keeps its values in local variables and returns them, and the save receives its own PlayerData (see RSS_SpawnFunctions and RSS_DatabaseManager).
@@ -117,7 +121,14 @@ public final class RandomServerSpawn extends JavaPlugin {
     public void onLoad() {
         // Creates db file
         getDataFolder().mkdirs();
-        this.playerDataSource.setJdbcUrl("JDBC:sqlite:" + new File(getDataFolder(), "player.db"));
+        // B7: the URL prefix is lowercase and the path is absolute (bug #14 and the JDBC: nit of bug #22). The uppercase prefix only worked if a driver happened to compare case-insensitively, and File.toString gave a path relative to wherever the server was started from.
+        this.playerDataSource.setJdbcUrl("jdbc:sqlite:" + new File(getDataFolder(), "player.db").getAbsolutePath());
+
+        // B7: the driver class is named explicitly. Without it Hikari asks DriverManager to find a driver for the URL, which depends on which class loader registered it. With the name, Hikari loads the class itself (the SQLite driver is bundled with the server, so a missing class fails the boot loudly through S1).
+        this.playerDataSource.setDriverClassName("org.sqlite.JDBC");
+
+        // B7: one connection only. SQLite locks the whole file for each write, so a larger pool (the Hikari default is 10) can only produce "database is locked" errors. One connection matches the single RSS-DB writer thread (S2), and the load in onEnable runs before any player can join, so the two never compete.
+        this.playerDataSource.setMaximumPoolSize(1);
     }
 
     @Override
@@ -133,6 +144,9 @@ public final class RandomServerSpawn extends JavaPlugin {
         // B8: this runs right after serverWorld is set and before the database boot, on purpose. The plan's S1 boot order lists settings first, but the spawn.minHeight limits are read from the world, so the world has to exist. It is before the database boot so a bad config can never touch the database. loadSettings never throws for a bad value: it logs a warning and uses the default.
         saveDefaultConfig();
         loadSettings();
+
+        // B7: cache the world id once, on the main thread, after serverWorld is set and before the database boot below (bug #14). The database load filters rows by it and every save writes it, and neither may call the world themselves.
+        worldKey = serverWorld.getUID().toString();
 
         // B5: removed the one-time copy of the world border into worldRadius, worldMinX, worldMaxX, worldMinZ and worldMaxZ (decision D4). The search reads the live border itself on every attempt, so there is nothing to cache at startup.
 

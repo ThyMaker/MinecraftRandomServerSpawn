@@ -50,11 +50,15 @@ public class RSS_DatabaseManager {
 
     // Create the tables in the db file
     // S1: now throws SQLException instead of catching it and logging only e.getMessage(). The caller (RandomServerSpawn.onEnable) treats any failure here as fatal and disables the plugin, so a failed table creation can no longer be missed. A RuntimeException from the Hikari pool or the driver passes through unchanged for the same reason.
+    // B7: new table shape (bug #14, decision D2). uuid is the PRIMARY KEY and is stored as TEXT (the 36-character UUID string), so one UUID can never own two rows and any SQLite viewer can read it. The old BINARY(16) column depended on how the driver stored a UUID object, which was never confirmed on a real server.
+    // B7: world holds the id of the overworld the spawn was made in (RandomServerSpawn.worldKey), so rows left over from a replaced world are never loaded into a different one. x, y and z are NOT NULL so a half-written row cannot exist. uuid has no NOT NULL on purpose (the plan's exact shape), and SQLite allows NULL in a non-integer PRIMARY KEY, so getPlayerData skips such a row instead of trusting the table.
+    // B7: CREATE TABLE IF NOT EXISTS never alters a table that already exists, so a player.db made before B7 keeps its old columns. That is deliberate (D2: no migration code, the leftover file is deleted). getPlayerData then fails on the missing world column and S1 disables the plugin loudly instead of running on a table it cannot use.
+    // B7: the statement is now in the same try-with-resources as the connection. It used to stay open until the connection closed.
     public void createPlayerTables() throws SQLException {
-        final String sql = "CREATE TABLE IF NOT EXISTS players (uuid BINARY(16), x INT, y INT, z INT);";
+        final String sql = "CREATE TABLE IF NOT EXISTS players (uuid TEXT PRIMARY KEY, world TEXT NOT NULL, x INT NOT NULL, y INT NOT NULL, z INT NOT NULL);";
 
-        try (final Connection connection = this.getConnection()) {
-            final PreparedStatement statement = connection.prepareStatement(sql);
+        try (final Connection connection = this.getConnection();
+             final PreparedStatement statement = connection.prepareStatement(sql)) {
 
             statement.execute();
         }
@@ -161,9 +165,10 @@ public class RSS_DatabaseManager {
     }
 
     // The text logged when a save fails, with everything needed to put the row back by hand
+    // B7: the text now also carries the world id (world=...), because the row has a world column. A row restored by hand without it would be skipped at the next load, since the loader only reads rows of the current world. worldKey is a cached volatile static, so building this text never calls the world, which matters because queueInsert can call it from a login thread.
     // S2: new. One shared text for the SQLException path and the RuntimeException path. It carries the player UUID and all three coordinates, so an admin can rebuild the lost row from the console log (uuid, x, y, z are the columns of the players table).
     private String failText(PlayerData d) {
-        return "RandomServerSpawn could not save a spawn to player.db. The player keeps it in memory until the server stops, but it is not in the database. To restore it, insert this row: uuid=" + d.id() + " x=" + d.x() + " y=" + d.y() + " z=" + d.z();
+        return "RandomServerSpawn could not save a spawn to player.db. The player keeps it in memory until the server stops, but it is not in the database. To restore it, insert this row (columns uuid, world, x, y, z): uuid=" + d.id() + " world=" + worldKey + " x=" + d.x() + " y=" + d.y() + " z=" + d.z();
     }
 
     // Adds data to the db file
@@ -180,16 +185,26 @@ public class RSS_DatabaseManager {
         }
 
         // B4: the "already exists" check that stood here (B2: spawnMap.containsKey) is deleted on purpose. Memory is written first now, so the check would return before every insert and no row would ever be saved. Duplicate rows are prevented earlier instead: assignSpawn registers each UUID once under its lock and queues exactly one insert for it.
-        final String sql = "INSERT INTO players (uuid, x, y, z) VALUES (?, ?, ?, ?);";
+        // B7: INSERT OR REPLACE (bug #14). Memory is the source of truth, because a write only reaches this method after the registration lock accepted it (S2), so replacing is safe. It overwrites a stale row of the same UUID: a row from another world (those are skipped at load, so the player gets a fresh spawn under D3), a row a re-roll replaces (Task 16), or a duplicate save. With the PRIMARY KEY a plain INSERT would throw on all of those.
+        // B7: the world id comes from the cached worldKey, never from the world, so this runs on the writer thread with no world call. A null worldKey cannot happen after onEnable (it is set before the database boot), but a NOT NULL column would turn it into a confusing SQL error, so it is caught here and logged with the row text instead.
+        final String currentWorld = worldKey;
+        if (currentWorld == null) {
+            logger.severe("RandomServerSpawn could not save a spawn because the world id is not set. " + failText(data));
+            return;
+        }
+
+        final String sql = "INSERT OR REPLACE INTO players (uuid, world, x, y, z) VALUES (?, ?, ?, ?, ?);";
 
         try (final Connection connection = getConnection();
              final PreparedStatement statement = connection.prepareStatement(sql)) {
 
             // B2: the db now stores the floored ints of the same entry that goes into memory below.
-            statement.setObject(1, data.id(), Types.BINARY);
-            statement.setInt(2, data.x());
-            statement.setInt(3, data.y());
-            statement.setInt(4, data.z());
+            // B7: the uuid is written as its 36-character text with an explicit toString (bug #14). setObject with Types.BINARY left the stored form to the driver. Column 2 is the world id, and x, y and z moved to columns 3 to 5.
+            statement.setString(1, data.id().toString());
+            statement.setString(2, currentWorld);
+            statement.setInt(3, data.x());
+            statement.setInt(4, data.y());
+            statement.setInt(5, data.z());
 
             statement.executeUpdate();
 
@@ -202,51 +217,106 @@ public class RSS_DatabaseManager {
     }
 
     // Gets the data from the db file
-    // S1: now throws SQLException for the same reason as createPlayerTables: a load that fails must stop the plugin instead of leaving it running with an empty or partial spawnMap. A single unreadable uuid is still only skipped with a warning (the existing null check below). B7 (Task 12) adds the full per-row tolerance.
+    // S1: now throws SQLException for the same reason as createPlayerTables: a load that fails must stop the plugin instead of leaving it running with an empty or partial spawnMap.
+    // B7: rewritten (bug #14, the corrupt-row case of bug #2, decision D3). Four changes. (1) Only rows whose world column equals worldKey are loaded, so the spawns of a replaced world never leak into a new one. Those players simply have no row and get a fresh random spawn at their next join (D3), which replaces the stale row. (2) Each row is checked on its own: a malformed or NULL uuid, a NULL world or a NULL coordinate skips that row with one SEVERE line holding its contents, and the load goes on. The old code let a bad 36-character uuid throw out of the loop, which disabled the plugin over one bad row. (3) Connection, statement and result set are all closed by try-with-resources (the statement and result set used to stay open). (4) Only a real SQL failure (an unreadable file, a missing table or column) aborts the load, and S1 then disables the plugin.
+    // B7: this runs synchronously on the main thread inside onEnable (S1) and must never touch the world, which is why the world id comes from the cached worldKey.
     public void getPlayerData() throws SQLException {
-        final String sql = "select * from players WHERE EXISTS (SELECT 1 FROM players);";
+        // B7: the world id this load is for. onEnable sets it before the database boot, so null is a coding error. It fails the boot (S1 disables the plugin) instead of loading nothing and treating every returning player as new.
+        final String currentWorld = worldKey;
+        if (currentWorld == null)
+            throw new IllegalStateException("RandomServerSpawn.worldKey was not set before the spawn database was loaded.");
 
-        try (final Connection connection = getConnection()) {
-            final PreparedStatement statement = connection.prepareStatement(sql);
-            final ResultSet resultSet = statement.executeQuery();
+        // B7: counters for the summary lines after the loop. total = every row read, loaded = rows put into spawnMap, otherWorld = rows of another world, corrupt = unreadable rows.
+        int total = 0;
+        int loaded = 0;
+        int otherWorld = 0;
+        int corrupt = 0;
+
+        // B7: every column is named, in one fixed order, and the world filter is applied below in Java instead of in SQL. That lets the loader count the rows it skips, which a WHERE clause would hide. A table with no world column (made before B7) fails right here, when the statement is prepared.
+        final String sql = "SELECT uuid, world, x, y, z FROM players;";
+
+        try (final Connection connection = getConnection();
+             final PreparedStatement statement = connection.prepareStatement(sql);
+             final ResultSet resultSet = statement.executeQuery()) {
 
             while (resultSet.next()) {
+                total++;
 
-                String uuidString = resultSet.getString("uuid");
-                UUID currPlayerID = null;
+                // B7: the raw values are read first, outside the per-row try, so a column read that really fails (a SQL error) still aborts the load, while a bad VALUE only skips its row. The coordinates are Integer so a SQL NULL stays different from 0.
+                final String uuidText = resultSet.getString("uuid");
+                final String worldText = resultSet.getString("world");
+                final Integer rowX = readInt(resultSet, "x");
+                final Integer rowY = readInt(resultSet, "y");
+                final Integer rowZ = readInt(resultSet, "z");
 
-                if (uuidString != null) {
-                    // If it's a 36-char string or a 32-char hex string without hyphens
-                    if (uuidString.length() == 36) {
-                        currPlayerID = UUID.fromString(uuidString);
-                    } else if (uuidString.length() == 32) {
-                        // Handle unhyphenated hex strings just in case
-                        String formatted = uuidString.replaceFirst(
-                                "(\\p{XDigit}{8})(\\p{XDigit}{4})(\\p{XDigit}{4})(\\p{XDigit}{4})(\\p{XDigit}+)",
-                                "$1-$2-$3-$4-$5"
-                        );
-                        currPlayerID = UUID.fromString(formatted);
+                // B7: the per-row try. Anything unexpected while turning one row into an entry (a RuntimeException from a driver quirk) skips that row and is logged with its stack trace, and never reaches the rest of the load.
+                try {
+                    final UUID id = parseUuid(uuidText);
+
+                    // B7: a row with an unreadable uuid, a missing world or a missing coordinate cannot be used. A ConcurrentHashMap also rejects a null key, so such a row must never reach spawnMap.
+                    if (id == null || worldText == null || rowX == null || rowY == null || rowZ == null) {
+                        corrupt++;
+                        logger.severe(rowText(uuidText, worldText, rowX, rowY, rowZ));
+                        continue;
                     }
 
-                    // S1: deleted the leftover console message "TEST <uuid>" that was printed for every row (V6). It was debug output, and it called the Bukkit API from the thread that ran the load.
+                    // B7: a row from another world is counted, not logged one by one (a replaced world could hold thousands). It is reported once after the loop.
+                    if (!worldText.equals(currentWorld)) {
+                        otherWorld++;
+                        continue;
+                    }
+
+                    // B2: putIfAbsent keeps the first row when a uuid appears twice. With the B7 PRIMARY KEY that cannot happen in a table this plugin made, but a hand-edited file could still try it.
+                    if (spawnMap.putIfAbsent(id, new PlayerData(id, rowX, rowY, rowZ)) == null)
+                        loaded++;
+                } catch (RuntimeException e) {
+                    corrupt++;
+                    logger.log(Level.SEVERE, rowText(uuidText, worldText, rowX, rowY, rowZ), e);
                 }
-
-                // B2: the columns are ints and the record holds ints, so they are read as ints (they were widened to doubles before).
-                int currPlayerX = resultSet.getInt("x");
-                int currPlayerY = resultSet.getInt("y");
-                int currPlayerZ = resultSet.getInt("z");
-
-                // B2: a ConcurrentHashMap rejects a null key, so a row whose uuid could not be read is skipped and logged. Without this, one such row would throw NullPointerException and abort the whole load, leaving every later row unloaded. The full per-row tolerance arrives in B7.
-                if (currPlayerID == null) {
-                    logger.warning("Skipped a players row with an unreadable uuid (x=" + currPlayerX + ", y=" + currPlayerY + ", z=" + currPlayerZ + ").");
-                    continue;
-                }
-
-                // B2: putIfAbsent keeps the first row when a uuid appears twice, the same row the old list lookup (first match wins) would have found for a join.
-                spawnMap.putIfAbsent(currPlayerID, new PlayerData(currPlayerID, currPlayerX, currPlayerY, currPlayerZ));
             }
+        } catch (SQLException e) {
+            // B7: the most likely cause on a real server is a player.db left over from before B7, which has no world column (decision D2 deletes it, and this is the safety net when that is forgotten). The message says so and keeps the original exception as the cause, so S1's SEVERE line still shows the driver error and its stack trace. The text is conditional because other SQL errors (an unreadable file, a locked database) land here too.
+            throw new SQLException("RandomServerSpawn could not read the players table of player.db (" + e.getMessage() + "). If player.db was made by an older version of this plugin it has no world column: stop the server, back up and delete plugins/RandomServerSpawn/player.db (this removes every saved spawn), then start again.", e);
         }
-        // S1: the catch (SQLException e) that logged and swallowed the error is deleted on purpose. The try-with-resources still closes the connection when it throws, and onEnable clears any partially loaded rows.
+
+        // B7: the summary lines. Unreadable rows: one final count after the per-row lines above.
+        if (corrupt > 0)
+            logger.severe("RandomServerSpawn skipped " + corrupt + " unreadable row(s) in player.db (each one is listed above). A player whose row was skipped is treated as having no saved spawn, and gets a new random spawn at the next join.");
+
+        // B7: rows of another world. If EVERY row belongs to another world the world id has probably changed (a copied or regenerated world folder), and the admin should look before players are re-spawned, so that case is one SEVERE line. A partial mismatch is one WARNING.
+        if (total > 0 && otherWorld == total)
+            logger.severe("RandomServerSpawn found " + total + " saved spawn(s) in player.db, but every one belongs to a different world than the current overworld (" + currentWorld + "), so none were loaded and every returning player will get a new random spawn. If you did not replace the world on purpose, its id may have changed: stop the server and check before players join.");
+        else if (otherWorld > 0)
+            logger.warning("RandomServerSpawn skipped " + otherWorld + " saved spawn(s) that belong to a different world than the current overworld (" + currentWorld + "). Those players get a new random spawn at their next join.");
+
+        // B7: one INFO line with the counts and the world id, so an admin can compare the loaded count with the table and see that the world id is the same across restarts.
+        logger.info("RandomServerSpawn loaded " + loaded + " saved spawn(s) for world " + currentWorld + " (" + total + " row(s) in player.db).");
+    }
+
+    // Reads an int column and returns null when the SQL value is NULL
+    // B7: new. ResultSet.getInt returns 0 for NULL, which would turn a missing coordinate into a real spawn at 0. wasNull must be asked right after the read, so both calls live in this one helper.
+    private static Integer readInt(ResultSet resultSet, String column) throws SQLException {
+        final int value = resultSet.getInt(column);
+        return resultSet.wasNull() ? null : Integer.valueOf(value);
+    }
+
+    // Turns the stored text into a UUID, or null when it is not a well-formed UUID
+    // B7: new (the corrupt-row case of bug #2). UUID.fromString is lenient: it accepts shapes such as 1-1-1-1-1 and turns them into a different, valid UUID. Requiring the parsed value to print back as the same text rejects those, so only a real 36-character UUID (any letter case) is accepted. The old 32-character no-hyphen branch is gone, because B7 always writes the hyphenated text.
+    private static UUID parseUuid(String text) {
+        if (text == null)
+            return null;
+        try {
+            final UUID parsed = UUID.fromString(text);
+            return parsed.toString().equalsIgnoreCase(text) ? parsed : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    // The text logged for a row that cannot be loaded
+    // B7: new. Shows every raw column, so an admin can fix the row or delete it by hand. A NULL column prints as the word null.
+    private static String rowText(String uuidText, String worldText, Integer rowX, Integer rowY, Integer rowZ) {
+        return "RandomServerSpawn skipped an unreadable row in player.db: uuid=" + uuidText + " world=" + worldText + " x=" + rowX + " y=" + rowY + " z=" + rowZ;
     }
 
     // Player data record
