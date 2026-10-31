@@ -4,9 +4,11 @@ package com.github.thymaker.randomServerSpawn;
 // B5: HeightMap (the surface lookup), WorldBorder (the live border read) and ThreadLocalRandom (the column picker) are added. Waterlogged is removed together with the waterlogged check, which could never matter for a grass block.
 // B8: the org.bukkit.Material import is removed. Its only use was the safeBlocks loop in checkColumn, which is now a Set lookup.
 // S4: Material is back (the exit check's blocked-top set), plus the collections the exit check builds and TimeUnit for the wait deadline in assignSpawn.
+// B9: World is added for isProtected, whose first parameter is the world the block is in.
 import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.WorldBorder;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
@@ -169,6 +171,26 @@ public class RSS_SpawnFunctions {
                 return false;
         }
         return true;
+    }
+
+    // True when the block at (bx, by, bz) in world w lies inside the protected zone of any saved spawn
+    // B9: new (bugs #17 and #18, the copy-paste nit of bug #22, decision D5). The six protection handlers each carried their own copy of the same cube test. Each copy built Location objects for every saved spawn on every event, and each ran its world check INSIDE the loop, so an event in the Nether or the End still looped over every saved spawn just to skip each one. All of them now call this one method.
+    // B9: the world check comes first and returns at once, so an event in any other world costs one reference compare instead of a loop over every saved spawn (bug #18). Spawns exist only in the overworld: B7 only loads rows of this world, and new ones are made here.
+    // B9: pure int math. It builds no Location and reads no world, so it allocates nothing and is safe on any thread.
+    // B9: the comparison is the same strict one as before, |block - spawn| < radius on all three axes, so the protected cube is exactly the volume it was (an effective half-width of protRadius - 1, which is 15 for the default of 16). The only difference is that the radius is the protection.radius setting now, not a hard-coded 16 (B8 loaded the setting, but nothing used it for protection until this task).
+    // B9: protRadius is copied into a local once, so one call can never compare against two different values (the field is volatile).
+    // B9: spawnMap is a ConcurrentHashMap, so the loop never throws while another thread registers a spawn, and a block inside an existing zone is never missed because of it. A spawn added during the loop may or may not be seen, which is fine because it is not a zone until it is in the map.
+    // B9: the zone is centred on the saved y, which is the GROUND block since B5, exactly as the old handlers used it.
+    public boolean isProtected(World w, int bx, int by, int bz) {
+        if (w != serverWorld)
+            return false;
+
+        final int radius = protRadius;
+        for (RSS_DatabaseManager.PlayerData zone : spawnMap.values()) {
+            if (Math.abs(bx - zone.x()) < radius && Math.abs(by - zone.y()) < radius && Math.abs(bz - zone.z()) < radius)
+                return true;
+        }
+        return false;
     }
 
     // Builds the Location a player is placed at for a saved spawn: on first join, on every respawn without a bed or anchor, and after a restart

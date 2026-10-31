@@ -147,132 +147,81 @@ public class RSS_SpawnControlListeners implements Listener {
 
     // B4: onPlayerLeaveEnd (PlayerChangedWorldEvent) is deleted (bug #21). It compared the player's respawn location to a freshly built Location with ==, which is never true, so it never did anything, and it was null for a bedless player anyway. Leaving The End already raises PlayerRespawnEvent (reason END_PORTAL), which onPlayerRespawn above handles.
 
-    // If a block is destroyed by a player in the protected spawn, cancel it
-    @EventHandler
-    public void onBlockDestroyedInSpawn(BlockBreakEvent event) {
-        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
-        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
-            Location blockLocation = event.getBlock().getLocation();
+    // Says whether a block lies inside the protected zone of any saved spawn
+    // B9: new private helper (bug #22, the copy-pasted cube test). Every handler below that looks at a block passes the same four values (the block's world and its three coordinates) to the same check, so the call is written once here and the handlers stay short. The check itself is RSS_SpawnFunctions.isProtected.
+    private static boolean blockInZone(Block block) {
+        return functions.isProtected(block.getWorld(), block.getX(), block.getY(), block.getZ());
+    }
 
-            int spawnProtectionRadius = 16;
-
-            if (blockLocation.getWorld() != spawnLocation.getWorld())
-                continue;
-
-            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
-                event.setCancelled(true);
-                event.getPlayer().sendMessage("You cannot destroy blocks here. This is a protected spawn!");
-                break;
-            }
+    // Says whether ANY of the given blocks lies inside a protected zone
+    // B9: new private helper for the two piston handlers, which cancel the whole event as soon as one moved block is inside a zone. It stops at the first hit.
+    private static boolean anyBlockInZone(List<Block> blocks) {
+        for (Block movedBlock : blocks) {
+            if (blockInZone(movedBlock))
+                return true;
         }
+        return false;
+    }
+
+    // If a block is destroyed by a player in the protected spawn, cancel it
+    // B9: rewritten (bugs #17 and #18, bug #22 copy-paste, decision D5). The copied loop, which built two Location objects for every saved spawn on every break, is replaced by one isProtected call. The zone size now follows the protection.radius setting instead of a hard-coded 16 (the effective half-width is still one less than the setting, 15 by default, exactly as before).
+    // B9: ignoreCancelled = true. Without it this handler still ran for a break another plugin had already cancelled, told the player "You cannot destroy blocks here" for a break that was refused for another reason, and looped over every saved spawn for nothing. Bukkit skips the handler for such an event now.
+    // B9: bypass (bug #17). A player who holds the bypass permission is let through. The zone applied to everybody, so nobody could place a bed, dig down or chop a tree near their own spawn, not even an admin. Operators hold randomserverspawn.bypass by default (plugin.yml), and the permission name is the protection.bypassPermission setting. Only block break and block place take the bypass: explosions, pistons and entities have no player to ask.
+    // B9: the zone test runs first and the permission is read only when the block really is inside a zone. Nearly every block break on a server is far from any spawn, so this keeps a permission lookup off the common path. The result is the same as checking the permission first.
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockDestroyedInSpawn(BlockBreakEvent event) {
+        if (!blockInZone(event.getBlock()))
+            return;
+
+        if (event.getPlayer().hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        event.getPlayer().sendMessage("You cannot destroy blocks here. This is a protected spawn!");
     }
 
     // If a block is placed by a player in the protected spawn, cancel it
-    @EventHandler
+    // B9: rewritten, same change as the break handler above: one isProtected call instead of the copied loop, ignoreCancelled = true so an already cancelled placement gets no message, protection.radius instead of 16, and the bypass permission for players who hold it (bug #17).
+    @EventHandler(ignoreCancelled = true)
     public void onBlockPlacedInSpawn(BlockPlaceEvent event) {
-        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
-        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
-            Location blockLocation = event.getBlock().getLocation();
+        if (!blockInZone(event.getBlock()))
+            return;
 
-            int spawnProtectionRadius = 16;
+        if (event.getPlayer().hasPermission(bypassPerm))
+            return;
 
-            if (blockLocation.getWorld() != spawnLocation.getWorld())
-                continue;
-
-            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
-                event.setCancelled(true);
-                event.getPlayer().sendMessage("You cannot place blocks here. This is a protected spawn!");
-                break;
-            }
-        }
+        event.setCancelled(true);
+        event.getPlayer().sendMessage("You cannot place blocks here. This is a protected spawn!");
     }
 
     // If a block is changed by an entity in the protected spawn, cancel it
-    @EventHandler
+    // B9: rewritten, one isProtected call instead of the copied loop, ignoreCancelled = true, protection.radius instead of 16. There is no bypass here: the changing entity is not necessarily a player, and the event has no player to ask.
+    @EventHandler(ignoreCancelled = true)
     public void onEntityChangeBlock(EntityChangeBlockEvent event) {
-        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
-        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
-            Location blockLocation = event.getBlock().getLocation();
-
-            int spawnProtectionRadius = 16;
-
-            if (blockLocation.getWorld() != spawnLocation.getWorld())
-                continue;
-
-            if (blockLocation.getX() < spawnLocation.getX() + spawnProtectionRadius && blockLocation.getX() > spawnLocation.getX() - spawnProtectionRadius && blockLocation.getY() < spawnLocation.getY() + spawnProtectionRadius && blockLocation.getY() > spawnLocation.getY() - spawnProtectionRadius && blockLocation.getZ() < spawnLocation.getZ() + spawnProtectionRadius && blockLocation.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
-                event.setCancelled(true);
-                break;
-            }
-        }
+        if (blockInZone(event.getBlock()))
+            event.setCancelled(true);
     }
 
     // If a block is destroyed by an explosion in the protected spawn, cancel it
-    @EventHandler
+    // B9: rewritten, the protected blocks are removed from the explosion's block list with one isProtected call per block instead of a copied loop. A block of any other world is never removed and costs one reference compare, so an explosion in the Nether or the End no longer loops over every saved spawn for each of its blocks (bug #18). ignoreCancelled = true skips an explosion another plugin already cancelled, which has nothing left to filter.
+    @EventHandler(ignoreCancelled = true)
     public void onExplosionChangeBlock(EntityExplodeEvent event) {
-        List<Block> blockList = event.blockList();
-        blockList.removeIf(explodedBlock -> {
-            // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
-            for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
-                Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
-
-                int spawnProtectionRadius = 16;
-
-                if (explodedBlock.getWorld() != spawnLocation.getWorld())
-                    continue;
-
-                if (explodedBlock.getX() < spawnLocation.getX() + spawnProtectionRadius && explodedBlock.getX() > spawnLocation.getX() - spawnProtectionRadius && explodedBlock.getY() < spawnLocation.getY() + spawnProtectionRadius && explodedBlock.getY() > spawnLocation.getY() - spawnProtectionRadius && explodedBlock.getZ() < spawnLocation.getZ() + spawnProtectionRadius && explodedBlock.getZ() > spawnLocation.getZ() - spawnProtectionRadius)
-                    return true;
-            }
-            return false;
-        });
+        event.blockList().removeIf(RSS_SpawnControlListeners::blockInZone);
     }
 
     // If a block is moved by a piston in the protected spawn, cancel it
-    @EventHandler
+    // B9: rewritten, anyBlockInZone replaces the copied nested loops (the cancel is the same: any moved block inside a zone cancels the whole event), ignoreCancelled = true, protection.radius instead of 16. It still checks only where the moved blocks are now. B10 (Task 14) adds the check on where they are pushed to.
+    @EventHandler(ignoreCancelled = true)
     public void onPistonPush(BlockPistonExtendEvent event) {
-        List<Block> blockList = event.getBlocks();
-        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
-        outerLoop:
-        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
-
-            for (Block pistonBlock : blockList) {
-                int spawnProtectionRadius = 16;
-
-                if (pistonBlock.getWorld() != spawnLocation.getWorld())
-                    continue;
-
-                if (pistonBlock.getX() < spawnLocation.getX() + spawnProtectionRadius && pistonBlock.getX() > spawnLocation.getX() - spawnProtectionRadius && pistonBlock.getY() < spawnLocation.getY() + spawnProtectionRadius && pistonBlock.getY() > spawnLocation.getY() - spawnProtectionRadius && pistonBlock.getZ() < spawnLocation.getZ() + spawnProtectionRadius && pistonBlock.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
-                    event.setCancelled(true);
-                    break outerLoop;
-                }
-            }
-        }
+        if (anyBlockInZone(event.getBlocks()))
+            event.setCancelled(true);
     }
 
     // If a block is moved by a piston in the protected spawn, cancel it
-    @EventHandler
+    // B9: rewritten, same as onPistonPush above.
+    @EventHandler(ignoreCancelled = true)
     public void onPistonPull(BlockPistonRetractEvent event) {
-        List<Block> blockList = event.getBlocks();
-        // B2: read the concurrent spawnMap (bug #4) instead of the plain list, so a concurrent add can no longer make this loop throw and skip the protection. x(), y() and z() are the record accessors of the saved block. B9 replaces these copied loops with one helper.
-        outerLoop:
-        for (RSS_DatabaseManager.PlayerData playerCoords : spawnMap.values()) {
-            Location spawnLocation = new Location(serverWorld, playerCoords.x(), playerCoords.y(), playerCoords.z());
-
-            for (Block pistonBlock : blockList) {
-                int spawnProtectionRadius = 16;
-
-                if (pistonBlock.getWorld() != spawnLocation.getWorld())
-                    continue;
-
-                if (pistonBlock.getX() < spawnLocation.getX() + spawnProtectionRadius && pistonBlock.getX() > spawnLocation.getX() - spawnProtectionRadius && pistonBlock.getY() < spawnLocation.getY() + spawnProtectionRadius && pistonBlock.getY() > spawnLocation.getY() - spawnProtectionRadius && pistonBlock.getZ() < spawnLocation.getZ() + spawnProtectionRadius && pistonBlock.getZ() > spawnLocation.getZ() - spawnProtectionRadius) {
-                    event.setCancelled(true);
-                    break outerLoop;
-                }
-            }
-        }
+        if (anyBlockInZone(event.getBlocks()))
+            event.setCancelled(true);
     }
 }
