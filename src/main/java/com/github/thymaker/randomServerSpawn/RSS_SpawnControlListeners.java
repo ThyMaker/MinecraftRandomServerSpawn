@@ -1,20 +1,34 @@
 package com.github.thymaker.randomServerSpawn;
 
+// B10: imports added for the protection gap handlers below: BlockFace, BlockState and Directional (piston and dispenser directions, planned tree blocks), Player (the igniter of a fire), and the bucket, fluid, explosion, growth, dispenser, burn and ignite events plus the shared BlockPistonEvent base class.
 // B4: imports changed with the code. Bukkit (the scheduler call moved into RSS_SpawnFunctions.assignSpawn), World and PlayerChangedWorldEvent (only the deleted onPlayerLeaveEnd used them) are removed. PlayerQuitEvent (the new quit handler) and ConcurrentHashMap (movedIds) are added.
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.data.Directional;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockBurnEvent;
+import org.bukkit.event.block.BlockDispenseEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockFromToEvent;
+import org.bukkit.event.block.BlockIgniteEvent;
+import org.bukkit.event.block.BlockPistonEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.player.PlayerBucketEmptyEvent;
+import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.world.StructureGrowEvent;
 
 import java.util.List;
 import java.util.UUID;
@@ -163,10 +177,71 @@ public class RSS_SpawnControlListeners implements Listener {
         return false;
     }
 
+    // Says whether a planned block (a BlockState that is not placed yet) lies inside the protected zone of any saved spawn
+    // B10: new private helper (bug #15). A growing tree reports the blocks it WILL place as BlockStates, not as Blocks, so the Block helper above cannot take them. A state knows its world and coordinates, which is all isProtected needs.
+    private static boolean stateInZone(BlockState state) {
+        return functions.isProtected(state.getWorld(), state.getX(), state.getY(), state.getZ());
+    }
+
+    // Reads which way a piston block faces, or returns null when its block data says nothing about a direction
+    // B10: new private helper (bug #15). Bukkit's BlockPistonRetractEvent#getDirection is not reliable: reports on the Spigot and Paper trackers say a sticky piston returns the way the blocks MOVE while a normal piston returns the way the piston FACES, and Paper may change it, so the same event can mean opposite things. The piston block's own facing never changes between those versions, so the movement direction is derived from it instead.
+    // B10: null is not expected for a real piston (its data is Directional), it only keeps the callers from throwing if that ever changes. They fall back to the event's own direction.
+    private static BlockFace pistonFacing(Block piston) {
+        return piston.getBlockData() instanceof Directional facing ? facing.getFacing() : null;
+    }
+
+    // Says whether a piston event would put anything into a protected zone: a block it moves, or the piston head itself
+    // B10: new private helper (bug #15). Before this the piston handlers only asked whether a moved block is INSIDE a zone right now, so a piston outside could push a block into a zone, and a piston outside could pull a block from outside to a cell inside, both unchecked. A moved block ends one cell further along the way it travels, and that destination cell is what is checked here, together with the old current-position check (rule one).
+    // B10: extending moves everything the way the piston faces. Retracting (a sticky piston pulling a block) moves it the opposite way, toward the piston.
+    // B10: ruling (the plan does not cover it). An extending piston with nothing to push still puts its head into the cell in front of it, which would destroy a flower or other soft block inside a zone. When nothing is moved (the list is empty) that front cell is checked as well. When something is moved the front cell is already one of the moved blocks, which rule one covers, so it is not checked twice.
+    // B10: ruling (the plan does not cover it). The plan says the retract destination is the opposite face of getDirection(), which is wrong for the sticky convention above, so the facing is read from the piston block. When even that is unreadable, a retract checks BOTH neighbours of each moved block along the event's axis. That over-blocks a pulled block that sits next to a zone, and is accepted because it only runs for a block that is not directional, which a piston always is.
+    private static boolean pistonEntersZone(BlockPistonEvent event, List<Block> moved, boolean extending) {
+        // Rule one (Task 13, unchanged): a moved block inside a zone right now cancels the whole event.
+        if (anyBlockInZone(moved))
+            return true;
+
+        final Block piston = event.getBlock();
+        final BlockFace facing = pistonFacing(piston);
+
+        if (extending) {
+            // The blocks and the head all travel the way the piston faces. getDirection() is the head direction for extend on every version, so it is only the fallback here.
+            final BlockFace push = facing != null ? facing : event.getDirection();
+
+            // Nothing to push: the head still enters the cell in front of the piston.
+            if (moved.isEmpty())
+                return blockInZone(piston.getRelative(push));
+
+            for (Block block : moved) {
+                if (blockInZone(block.getRelative(push)))
+                    return true;
+            }
+            return false;
+        }
+
+        // Retracting: every pulled block moves one cell toward the piston, which is the opposite of the way the piston faces.
+        if (facing != null) {
+            final BlockFace pull = facing.getOppositeFace();
+            for (Block block : moved) {
+                if (blockInZone(block.getRelative(pull)))
+                    return true;
+            }
+            return false;
+        }
+
+        // The facing could not be read, so check both neighbours along the event's axis, because either one can be the destination.
+        final BlockFace along = event.getDirection();
+        for (Block block : moved) {
+            if (blockInZone(block.getRelative(along)) || blockInZone(block.getRelative(along.getOppositeFace())))
+                return true;
+        }
+        return false;
+    }
+
     // If a block is destroyed by a player in the protected spawn, cancel it
     // B9: rewritten (bugs #17 and #18, bug #22 copy-paste, decision D5). The copied loop, which built two Location objects for every saved spawn on every break, is replaced by one isProtected call. The zone size now follows the protection.radius setting instead of a hard-coded 16 (the effective half-width is still one less than the setting, 15 by default, exactly as before).
     // B9: ignoreCancelled = true. Without it this handler still ran for a break another plugin had already cancelled, told the player "You cannot destroy blocks here" for a break that was refused for another reason, and looped over every saved spawn for nothing. Bukkit skips the handler for such an event now.
     // B9: bypass (bug #17). A player who holds the bypass permission is let through. The zone applied to everybody, so nobody could place a bed, dig down or chop a tree near their own spawn, not even an admin. Operators hold randomserverspawn.bypass by default (plugin.yml), and the permission name is the protection.bypassPermission setting. Only block break and block place take the bypass: explosions, pistons and entities have no player to ask.
+    // B10: the bypass now also covers a player's bucket use and a player's ignition (see the handlers at the end of this class). Explosions, pistons, fluids, growth, dispensers and fire with no player behind it still have no one to ask, so they are always stopped.
     // B9: the zone test runs first and the permission is read only when the block really is inside a zone. Nearly every block break on a server is far from any spawn, so this keeps a permission lookup off the common path. The result is the same as checking the permission first.
     @EventHandler(ignoreCancelled = true)
     public void onBlockDestroyedInSpawn(BlockBreakEvent event) {
@@ -210,18 +285,121 @@ public class RSS_SpawnControlListeners implements Listener {
     }
 
     // If a block is moved by a piston in the protected spawn, cancel it
-    // B9: rewritten, anyBlockInZone replaces the copied nested loops (the cancel is the same: any moved block inside a zone cancels the whole event), ignoreCancelled = true, protection.radius instead of 16. It still checks only where the moved blocks are now. B10 (Task 14) adds the check on where they are pushed to.
+    // B9: rewritten, anyBlockInZone replaces the copied nested loops (the cancel is the same: any moved block inside a zone cancels the whole event), ignoreCancelled = true, protection.radius instead of 16.
+    // B10: now also checks where the moved blocks END UP, and the piston head when nothing is pushed (bug #15), through pistonEntersZone above. The current-position check of B9 is its first rule, so everything B9 cancelled is still cancelled.
     @EventHandler(ignoreCancelled = true)
     public void onPistonPush(BlockPistonExtendEvent event) {
-        if (anyBlockInZone(event.getBlocks()))
+        if (pistonEntersZone(event, event.getBlocks(), true))
             event.setCancelled(true);
     }
 
     // If a block is moved by a piston in the protected spawn, cancel it
     // B9: rewritten, same as onPistonPush above.
+    // B10: same change as onPistonPush, for retracting pistons: a sticky piston pulling a block to a cell inside a zone is cancelled.
     @EventHandler(ignoreCancelled = true)
     public void onPistonPull(BlockPistonRetractEvent event) {
-        if (anyBlockInZone(event.getBlocks()))
+        if (pistonEntersZone(event, event.getBlocks(), false))
             event.setCancelled(true);
+    }
+
+    // If a player empties a bucket in the protected spawn, cancel it
+    // B10: new (bug #15, bucket place). Pouring water or lava changed blocks in a zone with no handler watching. PlayerBucketEvent#getBlock is the block the liquid goes into.
+    // B10: ruling (the plan gives no text). The message follows the style of the break and place messages. Plan note: confirm on a real server that getBlock is the target cell.
+    // B10: ignoreCancelled = true and the bypass permission work exactly like the break and place handlers. The zone test runs first so most buckets never read the permission.
+    @EventHandler(ignoreCancelled = true)
+    public void onBucketEmpty(PlayerBucketEmptyEvent event) {
+        if (!blockInZone(event.getBlock()))
+            return;
+
+        if (event.getPlayer().hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        event.getPlayer().sendMessage("You cannot empty a bucket here. This is a protected spawn!");
+    }
+
+    // If a player fills a bucket in the protected spawn, cancel it
+    // B10: new (bug #15, bucket pick-up). Scooping up a liquid removes it, which is a change to the zone. getBlock is the block being scooped. Same bypass rule and message style as above.
+    @EventHandler(ignoreCancelled = true)
+    public void onBucketFill(PlayerBucketFillEvent event) {
+        if (!blockInZone(event.getBlock()))
+            return;
+
+        if (event.getPlayer().hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        event.getPlayer().sendMessage("You cannot fill a bucket here. This is a protected spawn!");
+    }
+
+    // If a liquid flows into the protected spawn from outside, cancel it
+    // B10: new (bug #15, fluid flow). It cancels only when the flow ENTERS a zone: the destination is inside one and the source is outside every zone. Checking the destination alone would also freeze water and lava that is already flowing inside a zone, and the plan says natural flow must keep working there.
+    // B10: the destination is tested first and the source only when the destination is inside a zone, so the common event (a flow nowhere near a spawn) costs one scan of the saved spawns, not two. This is the most frequent event the plugin listens to (plan performance note, decision D5).
+    // B10: BlockFromToEvent also covers a dragon egg teleporting, which is a block moving into the zone as well, so cancelling it is right.
+    @EventHandler(ignoreCancelled = true)
+    public void onFluidFlow(BlockFromToEvent event) {
+        if (!blockInZone(event.getToBlock()))
+            return;
+
+        if (blockInZone(event.getBlock()))
+            return;
+
+        event.setCancelled(true);
+    }
+
+    // If a block-sourced explosion (a respawn anchor, a bed in the Nether or the End) would destroy blocks in the protected spawn, keep those blocks
+    // B10: new (bug #15, block-sourced explosions). The Task 13 handler only knows EntityExplodeEvent, which is TNT, creepers and the like. A respawn anchor exploding in the overworld raises BlockExplodeEvent instead. Same rule as the entity handler: the protected blocks are removed from the explosion's list, the explosion itself still happens.
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockExplosion(BlockExplodeEvent event) {
+        event.blockList().removeIf(RSS_SpawnControlListeners::blockInZone);
+    }
+
+    // If a growing tree or mushroom would place blocks in the protected spawn, drop those blocks from the growth
+    // B10: new (bug #15, tree growth). A sapling next to a zone could grow leaves and logs into it. The planned blocks are filtered like an explosion's block list, so the part of the tree outside the zone still grows and the part inside does not (the plan says to filter, not to cancel).
+    // B10: getBlocks returns BlockStates, so stateInZone is used.
+    @EventHandler(ignoreCancelled = true)
+    public void onStructureGrow(StructureGrowEvent event) {
+        event.getBlocks().removeIf(RSS_SpawnControlListeners::stateInZone);
+    }
+
+    // If a dispenser or dropper would act on a cell in the protected spawn, cancel it
+    // B10: new (bug #15, dispensers). A dispenser outside a zone can empty a water bucket, place fire or use bone meal on the cell it faces, and that cell is the target the plan asks to check. The dispenser's own cell does not matter: one inside a zone facing out is not cancelled.
+    // B10: this cancels everything the dispenser would do into the zone, including harmless items such as an arrow. The event does not say which item, and picking items apart would be a guess for the owner to review. It is a limit to know about, not a bug.
+    // B10: a block whose data has no facing is left alone. A real dispenser or dropper always has one, so this cannot be reached in practice, and cancelling would be a guess.
+    @EventHandler(ignoreCancelled = true)
+    public void onDispense(BlockDispenseEvent event) {
+        final Block dispenser = event.getBlock();
+
+        if (!(dispenser.getBlockData() instanceof Directional facing))
+            return;
+
+        if (blockInZone(dispenser.getRelative(facing.getFacing())))
+            event.setCancelled(true);
+    }
+
+    // If a block in the protected spawn would burn down, cancel it
+    // B10: new (decision D9, bug #15). Fire already burning outside a zone, or lit by a bypass holder inside it, could still destroy wood in the zone. The burning block is the one that is checked.
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockBurn(BlockBurnEvent event) {
+        if (blockInZone(event.getBlock()))
+            event.setCancelled(true);
+    }
+
+    // If fire would be lit in the protected spawn, cancel it
+    // B10: new (decision D9). Fire with no player behind it (lava, lightning, a spreading fire) is always cancelled inside a zone, whatever permissions anyone online holds. A player's ignition (flint and steel, a fire charge) is cancelled with a message in the style of the break and place messages, unless that player holds the bypass permission.
+    // B10: side effect noted in the plan: a player without the permission cannot light a campfire or a portal inside a zone, if those raise this event (confirm on a real server which of them do).
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockIgnite(BlockIgniteEvent event) {
+        if (!blockInZone(event.getBlock()))
+            return;
+
+        // The igniter is null for fire that nobody lit.
+        final Player igniter = event.getPlayer();
+        if (igniter != null && igniter.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        if (igniter != null)
+            igniter.sendMessage("You cannot light fires here. This is a protected spawn!");
     }
 }

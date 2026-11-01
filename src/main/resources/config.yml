@@ -44,9 +44,9 @@ spawn:
     - TAIGA
 
 protection:
-  # The half-width of a protected spawn zone in blocks (the zone reaches one block less than this in every direction). Used for spawn spacing, as the length of the walk-out check, and as the size of the zone that stops blocks being broken, placed, exploded, pushed by pistons or changed by entities.
+  # The half-width of a protected spawn zone in blocks (the zone reaches one block less than this in every direction). Used for spawn spacing, as the length of the walk-out check, and as the size of the zone that protects blocks. Nothing inside it can be broken, placed, exploded, burned, set on fire (fire), pushed into by pistons, dispensed into, grown into by trees, changed by entities, or reached by fluids (buckets and water or lava flowing in from outside).
   radius: 16
-  # The permission that lets a player break and place blocks inside a protected spawn zone. Operators have randomserverspawn.bypass by default, anyone else needs it granted, for example with a permissions plugin. Only the name randomserverspawn.bypass is registered with that operator default, so if you change the name here, grant the new name explicitly. For now it covers breaking and placing blocks only, later updates extend it to buckets and the border rescue.
+  # The permission that lets a player break and place blocks, empty and fill buckets, and light fires inside a protected spawn zone. Operators have randomserverspawn.bypass by default, anyone else needs it granted, for example with a permissions plugin. Only the name randomserverspawn.bypass is registered with that operator default, so if you change the name here, grant the new name explicitly. It covers those player actions only: explosions, pistons, flowing water or lava, tree growth, dispensers and fire with no player behind it are always stopped. A later update also makes holders exempt from the border rescue.
   bypassPermission: randomserverspawn.bypass
 
 rescue:
