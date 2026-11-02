@@ -200,6 +200,36 @@ public class RSS_SpawnFunctions {
         return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
     }
 
+    // Returns the Location a player respawns at for their saved spawn, after checking that the saved spot is still usable
+    // B11: new (bug #19). A saved spawn was valid when it was chosen but is never checked again, so by the time its owner respawns without a bed, a build over it, a flood, a fire or a changed ground block can have made it unusable, and toLocation alone would put the player inside the obstruction (or into water or fire) at feet level.
+    // B11: the spot counts as intact when the saved ground block is still one of the safe blocks and the two cells above it (feet and head) are still clear. That is the rule checkColumn applies when a spawn is chosen (the same safeBlocks set and the same isBodyClear helper), so choosing a spawn and respawning at it agree on what a usable spot is.
+    // B11: ruling (the plan only says the two cells above must be "passable"). isBodyClear also refuses liquids and the deny-listed blocks, because Bukkit counts water, lava and fire as passable, so a plain passable test would respawn a player inside a flooded spot or in fire.
+    // B11: an intact spot is returned exactly as toLocation builds it, so a spawn nobody touched behaves as it did before this task, and it costs three block reads and no surface scan.
+    // B11: otherwise the player is placed on the surface of the SAME column (the highest motion-blocking block, plus one, centred on the block like toLocation does). The column is kept on purpose: the player stays at their own spawn and inside its protected zone, and nothing is written here, so the saved row and the zone do not change. A ground block that only changed type with nothing built over it (grass turned to a path or to dirt) gives the same spot as before, because the top of that column is still the ground.
+    // B11: ruling (the plan writes the two-argument getHighestBlockYAt). The heightmap is passed explicitly as MOTION_BLOCKING, like checkColumn does, so every surface lookup in the plugin means the same thing.
+    // B11: ruling (the plan does not cover it). A column with no blocks at all reads one below the world's minimum height, which would put the player at the very bottom of the void, so that case returns the saved spot unchanged (the plan wants a location every time, and nothing better exists).
+    // B11: the surface found this way is not checked again. It can be water, leaves or lava, which the plan accepts.
+    // B11: main thread only, because it reads the world. It touches only the saved spot's own column, so at most that one chunk is loaded, and an unloaded chunk is loaded synchronously, which the plan accepts for a single respawn (the player is about to be placed there, so the chunk is needed anyway). d must not be null.
+    // B11: called by the respawn handler for a player who has no bed or anchor and has a saved spawn. Task 16 (B12) calls it from its respawn rule as well.
+    public Location safeRespawn(RSS_DatabaseManager.PlayerData d) {
+        // The ground block first, then the feet cell, then the head cell. The && chain stops at the first failure, so a spot that fails early does not read the rest.
+        final boolean intact = safeBlocks.contains(serverWorld.getBlockAt(d.x(), d.y(), d.z()).getType())
+                && isBodyClear(serverWorld.getBlockAt(d.x(), d.y() + 1, d.z()))
+                && isBodyClear(serverWorld.getBlockAt(d.x(), d.y() + 2, d.z()));
+        if (intact)
+            return toLocation(d);
+
+        // Not intact: find the top of the same column.
+        final int topY = serverWorld.getHighestBlockYAt(d.x(), d.z(), HeightMap.MOTION_BLOCKING);
+
+        // An empty column reads as one below the world's minimum height, so keep the saved spot instead of standing in the void.
+        if (topY < serverWorld.getMinHeight())
+            return toLocation(d);
+
+        // Stand on top of the highest block, centred like toLocation (x + 0.5, z + 0.5), in the same world.
+        return new Location(serverWorld, d.x() + 0.5, topY + 1, d.z() + 0.5);
+    }
+
     // Where a player was put by the border fallback, and which step of the fallback order put them there
     // S4: border fix 2. A small immutable record so the join and respawn handlers can word their log line for the step that was used (the world spawn, or the surface at the world origin) without asking the guard a second time. atOrigin is false for the world spawn.
     public record Landing(Location where, boolean atOrigin) {}

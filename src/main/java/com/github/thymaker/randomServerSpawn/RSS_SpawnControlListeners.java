@@ -139,8 +139,11 @@ public class RSS_SpawnControlListeners implements Listener {
     public void onPlayerRespawn(PlayerRespawnEvent event) {
         if (!event.isBedSpawn() && !event.isAnchorSpawn()) {
             final RSS_DatabaseManager.PlayerData ownSpawn = spawnMap.get(event.getPlayer().getUniqueId());
+            // B11: respawn revalidation (bug #19). The saved spot is checked again before it is used. If it is built over, flooded, on fire or its ground block is no longer safe, the player respawns on the surface of the same column instead of inside the obstruction (safeRespawn in RSS_SpawnFunctions has the rules). A spot nobody touched gives exactly the location toLocation gave before.
+            // B11: this handler runs on the main thread, so the world reads and the one synchronous chunk load safeRespawn may cause are acceptable for a single respawn (plan Task 15). Bed and anchor respawns and players with no saved spawn never reach this line, so they read nothing.
+            // B11: only this call changed (toLocation became safeRespawn). The border fallback below still runs on the resulting location, so a surface outside a shrunk border is still replaced.
             if (ownSpawn != null)
-                event.setRespawnLocation(functions.toLocation(ownSpawn));
+                event.setRespawnLocation(functions.safeRespawn(ownSpawn));
 
             // S4: border fix (death loop after a border shrink). The spot chosen above is the player's saved spawn, or the vanilla respawn at the world spawn when they have none. After a shrink either can be outside the border, so a player would respawn, take border damage, die, and respawn at the same place forever. When the spot is outside the border they respawn somewhere inside it instead.
             // S4: border fix 2 (the three-step order). A saved spawn inside the border is kept (the line above). A spot outside the border becomes the world spawn when that is inside the border, and the surface at the world origin only when the world spawn is outside it too. The first version always used the origin.
