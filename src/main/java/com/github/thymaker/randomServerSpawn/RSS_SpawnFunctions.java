@@ -346,7 +346,8 @@ public class RSS_SpawnFunctions {
     public RSS_DatabaseManager.PlayerData tryRegister(UUID id, SpawnPos cand) {
         synchronized (lock) {
             final RSS_DatabaseManager.PlayerData existing = spawnMap.get(id);
-            if (existing != null)
+            // B12: only a VALID entry ends the call. An entry outside the current border (stale) is replaced below by the candidate, inside this same lock hold, so a re-roll, a join and a respawn can never register two spawns for one player.
+            if (existing != null && !borderGuard.isStale(existing))
                 return existing;
 
             if (!borderGuard.snap().blocks().contains(cand.x(), cand.z()))
@@ -357,9 +358,14 @@ public class RSS_SpawnFunctions {
             final RSS_DatabaseManager.PlayerData fresh = new RSS_DatabaseManager.PlayerData(id, cand.x(), cand.y(), cand.z());
 
             // Memory first. putIfAbsent never overwrites, so even if something wrote the entry without taking the lock, the existing entry wins and nothing is persisted twice.
-            final RSS_DatabaseManager.PlayerData prior = spawnMap.putIfAbsent(id, fresh);
-            if (prior != null)
-                return prior;
+            // B12: a stale entry is replaced with replace(id, existing, fresh), which only succeeds while the map still holds exactly the entry that was judged stale, so a write that skipped the lock can never be overwritten blindly. A missing entry still uses putIfAbsent as before. Either way a lost race returns the entry that is there now and persists nothing. INSERT OR REPLACE (B7) overwrites the old row of a replaced entry.
+            if (existing == null) {
+                final RSS_DatabaseManager.PlayerData prior = spawnMap.putIfAbsent(id, fresh);
+                if (prior != null)
+                    return prior;
+            } else if (!spawnMap.replace(id, existing, fresh)) {
+                return spawnMap.get(id);
+            }
 
             // Then persist, through the plugin's own writer thread, inside the same lock hold (S2's ordering rule).
             databaseManager.queueInsert(fresh);
@@ -372,10 +378,12 @@ public class RSS_SpawnFunctions {
     // S4: flow: existing entry wins. Otherwise take a candidate until the deadline (waitMs in total), then tryRegister it. If tryRegister rejects the candidate (another player took a nearby spot first), that candidate is dropped and another is taken. If another thread registered this player in the meantime, the unused candidate goes back to the pool so it is not wasted.
     // S4: on timeout it returns null. Nothing is registered or saved, the join handler leaves the default location alone for that session, and the next join tries again (decision D3). The vanilla spawn is never saved as someone's spawn.
     // S4: never call it from the main thread: the pool's take refuses to wait there, so a main-thread call would just fail.
-    public RSS_DatabaseManager.PlayerData assignSpawn(UUID id, long waitMs) {
+    // B12: renamed from assignSpawn (plan Task 16). The same search, but silent when no spawn is available, and a stale entry no longer counts as a spawn. The re-roll worker calls this one, because it retries every sweep and a warning per player per sweep would flood the console. assignSpawn below wraps it and adds the warning for the join handler.
+    public RSS_DatabaseManager.PlayerData tryAssign(UUID id, long waitMs) {
         // Lock-free fast path: a player who already has a spawn never touches the pool.
         final RSS_DatabaseManager.PlayerData known = spawnMap.get(id);
-        if (known != null)
+        // B12: a stale entry (outside the border) is not a spawn, so it does not take the fast path. tryRegister replaces it.
+        if (known != null && !borderGuard.isStale(known))
             return known;
 
         final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, waitMs));
@@ -402,6 +410,16 @@ public class RSS_SpawnFunctions {
             spawnPool.giveBack(cand);
             return result;
         }
+
+        return null;
+    }
+
+    // Returns the player's valid saved spawn, or gets one from the pool, and logs a warning when none could be given in time
+    // B12: new wrapper (plan Task 16). The body of the old assignSpawn is tryAssign above now, and it stays silent. The join handler still calls this method, so a player who must be moved NOW and gets nothing still produces the warning that names them.
+    public RSS_DatabaseManager.PlayerData assignSpawn(UUID id, long waitMs) {
+        final RSS_DatabaseManager.PlayerData got = tryAssign(id, waitMs);
+        if (got != null)
+            return got;
 
         // S4: replaces the "found no free safe spawn after N attempts" line findSpawn logged. The pool logs the pause itself, this line names the player who went without.
         databaseManager.logger.warning("RandomServerSpawn could not give player " + id + " a random spawn within " + waitMs + " ms because the spawn pool had no free safe spot ready, so nothing was saved. A new player gets the default spawn for this session and a returning player stays where they logged out. Their next join tries again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");

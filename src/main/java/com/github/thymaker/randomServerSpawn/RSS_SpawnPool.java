@@ -148,6 +148,29 @@ public class RSS_SpawnPool {
             queue.offer(p);
     }
 
+    // Takes one ready spawn without ever waiting. Any thread, including the main thread.
+    // B12: new (plan Task 16). The respawn handler and the rescue run on the main thread, where take() may not wait (waiting would freeze the server), so they need a plain non-blocking read. Like take() it drops a pooled spawn that is outside the current border and looks at the next one, and it asks for a refill because the pool is below its target now. It returns null when nothing usable is ready. It needs no backoff case because it never waits.
+    public RSS_SpawnFunctions.SpawnPos poll() {
+        while (true) {
+            final RSS_SpawnFunctions.SpawnPos got = queue.poll();
+            kick();
+            if (got == null)
+                return null;
+            if (inside(got))
+                return got;
+        }
+    }
+
+    // Looks at a ready spawn that is inside the given border snapshot, without taking it out of the pool. Any thread.
+    // B12: new. The rescue uses it as a temporary landing (tier 3 of R1). The spot stays in the pool on purpose: a landing is not a registration, so the same spot can still become a saved spawn later (the re-roll worker takes it with take). The rescue must never ticket chunks (the pool owns the one-ticket-per-chunk rule), and this method touches no chunk. The queue's iterator is weakly consistent, so it is safe while the refill adds spots.
+    public RSS_SpawnFunctions.SpawnPos peekInside(RSS_SpawnFunctions.BorderSnap s) {
+        for (RSS_SpawnFunctions.SpawnPos p : queue) {
+            if (s.blocks().contains(p.x(), p.z()))
+                return p;
+        }
+        return null;
+    }
+
     // Drops pooled spawns that are outside the current border and wakes the refill. Main thread, called by the border guard whenever it publishes a snapshot.
     // S4: new. This is the first of two layers (take is the second) that keep a shrunk border from handing out an old spawn.
     public void onBoundsChanged() {

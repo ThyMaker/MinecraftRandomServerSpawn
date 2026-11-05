@@ -189,6 +189,9 @@ public final class RandomServerSpawn extends JavaPlugin {
         // S1: registered synchronously and last, so every event after onEnable sees a fully loaded map (V4). It registers the existing 'listeners' field. The old code built a second 'new RSS_SpawnControlListeners(this)' here and left the field unused (bug #22), so there were two instances and only the second was ever active.
         // S4: "last" now means after the guard and the pool too, see above.
         getServer().getPluginManager().registerEvents(listeners, this);
+
+        // B12: the border guard is a listener now (plan Task 16): it reacts to the border events, shields a rescued player from border damage and forgets a player who quits. It is registered last, after the guard has started (it took its snapshots in start() above) and after the data is loaded, so no border event can reach it before it is ready.
+        getServer().getPluginManager().registerEvents(borderGuard, this);
     }
 
     // Reads every setting from config.yml into the static fields, with a warning and the default for anything invalid
