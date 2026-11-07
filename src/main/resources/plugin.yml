@@ -8,7 +8,7 @@ author: Thy Maker
 api-version: '26.2'
 load: POSTWORLD
 
-# B9: the bypass permission (decision D5, bug #17). Registering it here gives it the default operator-only setting, so operators can break and place blocks, use buckets and light fires inside protected spawn zones (B10 added buckets and fire) and nobody else can until it is granted. Only this default name is registered, so a different name in config.yml has to be granted explicitly. This file is passed through template expansion at build time, so keep comments free of the dollar sign and the backslash.
+# The bypass permission
 permissions:
   randomserverspawn.bypass:
     description: Lets the holder break and place blocks, use buckets and light fires inside protected spawn zones
