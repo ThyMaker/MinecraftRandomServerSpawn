@@ -76,7 +76,7 @@ public class RSS_SpawnPool {
         this.snapSource = snap;
     }
 
-    // The registry name of a biome for the lo
+    // The registry name of a biome for the log
     private static String biomeName(Biome b) {
         final NamespacedKey key = Registry.BIOME.getKey(b);
         return key == null ? String.valueOf(b) : key.toString();

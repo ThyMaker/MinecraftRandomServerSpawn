@@ -60,10 +60,20 @@ public class RSS_BorderGuard implements Listener {
 
     // The latest landing on the surface at the world origin, as plain numbers
     private volatile PointD originNow;
+
+    // True while the origin chunk is being loaded, so only one load is ever requested
     private boolean originLoading;
+
+    // True after the "world origin and world spawn are both outside the border" warning was logged
     private boolean originWarned;
+
+    // Set by stop()
     private volatile boolean stopped;
+
+    // True while a gradual (timed) border move is in progress
     private boolean moving;
+
+    // The live border as the last sweep sampled it during a gradual move
     private RSS_SpawnFunctions.BorderSnap lastSample;
 
     // How many players the last rescue pass could not move and how many online players the last sweep found without a valid spawn
@@ -305,7 +315,7 @@ public class RSS_BorderGuard implements Listener {
         }
     }
 
-    // TRe-roll worker's task for one player
+    // The re-roll worker's task for one player
     private void runReroll(UUID id) {
         try {
             final RSS_DatabaseManager.PlayerData got = fn.tryAssign(id, takeWaitMs);
@@ -423,7 +433,7 @@ public class RSS_BorderGuard implements Listener {
         });
     }
 
-    // True while the player's border damage shield is activ
+    // True while the player's border damage shield is active
     private boolean isGuarded(UUID id) {
         final Long until = guarded.get(id);
         if (until == null)

@@ -86,7 +86,7 @@ public final class RandomServerSpawn extends JavaPlugin {
     public static volatile RSS_SpawnPool spawnPool;
     public RSS_SpawnControlListeners listeners = new RSS_SpawnControlListeners(this);
 
-    // Datasource for MySql
+    // Datasource for SQLite
     public HikariDataSource playerDataSource = new HikariDataSource();
 
     // Turns a material name from config.yml into a Material, or null when it is not one

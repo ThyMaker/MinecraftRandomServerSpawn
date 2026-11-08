@@ -116,8 +116,6 @@ public class RSS_SpawnFunctions {
         return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
     }
 
-    // Where a player was put by the border fallback, and which step of the fallback order put them there
-
     // Returns the Location a player respawns at for their saved spawn, after checking that the saved spot is still usable
     public Location safeRespawn(RSS_DatabaseManager.PlayerData d) {
         // The ground block first, then the feet cell, then the head cell
@@ -328,6 +326,7 @@ public class RSS_SpawnFunctions {
         }
     }
 
+    // Where a player was put by the border fallback, and which step of the fallback order put them there
     public record Landing(Location where, boolean atOrigin) {
     }
 }
