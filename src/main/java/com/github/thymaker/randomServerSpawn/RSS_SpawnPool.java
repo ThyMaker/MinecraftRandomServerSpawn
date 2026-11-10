@@ -26,6 +26,10 @@ public class RSS_SpawnPool {
     // How long the pool pauses after maxTries failed attempts in a row, in ticks
     private static final long pauseTicks = 600L;
 
+    // F5: the least time between two "still failing" reminder lines in the log, in ticks (12000 ticks is 10 minutes).
+    // Why: on a border that stays too small or crowded the pool pauses every 650 ticks or so for as long as the problem lasts, so the first pause of a streak is logged in full and later pauses only get one short reminder per this interval, which keeps the log bounded.
+    private static final long reminderTicks = 12000L;
+
     // The longest a waiting take sleeps before it looks at the running and paused flags again
     private static final long sliceMs = 50L;
 
@@ -70,6 +74,16 @@ public class RSS_SpawnPool {
     // How many exit checks have run in total
     private int exitChecks;
 
+    // F1: the border snapshot the pool saw last. onBoundsChanged compares the snapshot it is given with this one, so a pause ends only when the border really changed.
+    // Why: the border guard republishes the current snapshot every 100 ticks whether it changed or not, and ending the pause on every call would make a world with no valid spawn generate chunks nonstop. BorderSnap is a record, so equals compares every component. Main thread only.
+    private RSS_SpawnFunctions.BorderSnap lastSnap;
+
+    // F5: how many pauses in a row the pool has had since it last found a spawn or saw the border change. Only the first pause of such a streak is logged as a full warning. Main thread only.
+    private int pausesRow;
+
+    // F5: the tick of the last full warning or reminder about the current streak, so a reminder is logged at most once per reminderTicks. Main thread only.
+    private long noteTick;
+
     public RSS_SpawnPool(RandomServerSpawn plugin, RSS_SpawnFunctions fn, Supplier<RSS_SpawnFunctions.BorderSnap> snap) {
         this.plugin = plugin;
         this.fn = fn;
@@ -86,6 +100,11 @@ public class RSS_SpawnPool {
     public void start() {
         running = true;
         paused = false;
+
+        // F1/F5: remember the border the pool starts with and begin with a clean failure streak.
+        // Why: the border guard has already taken its first snapshot (see the boot order in onEnable), so this is the baseline onBoundsChanged compares against later.
+        lastSnap = snapSource.get();
+        pausesRow = 0;
         refill();
     }
 
@@ -163,10 +182,31 @@ public class RSS_SpawnPool {
         return null;
     }
 
-    // Drops pooled spawns that are outside the current border and wakes the refill
+    // Drops pooled spawns that are outside the current border, ends a pause when the border really changed, and wakes the refill
     public void onBoundsChanged() {
         final RSS_SpawnFunctions.BorderSnap now = snapSource.get();
         queue.removeIf(p -> !now.blocks().contains(p.x(), p.z()));
+
+        // F1: a pause means "the last maxTries attempts found nothing inside this border", so it is only worth ending when the border is a different one.
+        // Why: before this change an admin who enlarged a too small or crowded border still had to wait out the rest of the 30 second pause, and new players kept getting fallback landings meanwhile.
+        // The periodic sweep calls this method with the same snapshot every 100 ticks, so the comparison with lastSnap is what stops those calls from cancelling the pause (the running check keeps a stopped pool inert).
+        if (running && !now.equals(lastSnap)) {
+            lastSnap = now;
+            final boolean wasPaused = paused;
+
+            // Cancel the scheduled end of the pause so it does not run a second refill later.
+            if (pauseTask != null) {
+                pauseTask.cancel();
+                pauseTask = null;
+            }
+            paused = false;
+
+            // P2: the new border gets a full maxTries, whether or not the pool was paused. F5: a changed border also starts a new failure streak, so its first pause is logged in full again.
+            missCount = 0;
+            pausesRow = 0;
+            if (wasPaused)
+                plugin.getLogger().info("The world border changed, so RandomServerSpawn's spawn pool ended its pause early and is searching again.");
+        }
         refill();
     }
 
@@ -314,9 +354,14 @@ public class RSS_SpawnPool {
         if (!running)
             return;
 
-        if (hit)
+        if (hit) {
+            // F5: tell the admin once that a failing streak is over, then start counting a new streak from zero. Why: the pauses of the streak were not logged one by one any more, so this line closes it.
+            if (pausesRow > 0) {
+                plugin.getLogger().info("RandomServerSpawn's spawn pool found a free safe spawn again after " + pausesRow + " pause(s) in a row.");
+                pausesRow = 0;
+            }
             missCount = 0;
-        else if (++missCount >= maxTries) {
+        } else if (++missCount >= maxTries) {
             pause();
             return;
         }
@@ -334,7 +379,17 @@ public class RSS_SpawnPool {
     private void pause() {
         paused = true;
         missCount = 0;
-        plugin.getLogger().warning("RandomServerSpawn made " + maxTries + " attempts in a row without finding a free safe spawn inside the world border, so the spawn pool is pausing for 30 seconds. While it is paused, a new player gets the default spawn for that session and nothing is saved, and a returning player stays where they logged out. Their next join tries again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");
+
+        // F5: log the first pause of a failing streak in full, then stay silent except for one short reminder per reminderTicks.
+        // Why: on a border that stays unusable this method runs about every 650 ticks, and the same warning 111 times an hour hides every other line in the console.
+        pausesRow++;
+        if (pausesRow == 1) {
+            plugin.getLogger().warning("RandomServerSpawn made " + maxTries + " attempts in a row without finding a free safe spawn inside the world border, so the spawn pool is pausing for 30 seconds. While it is paused, a new player gets the default spawn for that session and nothing is saved, and a returning player stays where they logged out. Their next join tries again. If this repeats, the border may be small or crowded, or the area may hold few safe columns. Further pauses are not logged as warnings until the pool finds a spawn or the world border changes. While it keeps failing, a short reminder is logged every 10 minutes.");
+            noteTick = Bukkit.getCurrentTick();
+        } else if (Bukkit.getCurrentTick() - noteTick >= reminderTicks) {
+            plugin.getLogger().info("RandomServerSpawn's spawn pool is still failing: " + pausesRow + " pauses in a row, and no free safe spawn has been found inside the world border. New players keep getting the default spawn for their session and nothing is saved. See the earlier warning for what to check.");
+            noteTick = Bukkit.getCurrentTick();
+        }
         try {
             pauseTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 pauseTask = null;
