@@ -36,6 +36,11 @@ public class RSS_SpawnControlListeners implements Listener {
         return landing.atOrigin() ? "the surface at the world origin" : "the world spawn";
     }
 
+    // F3: the words a log line uses for the landing a Stand result put a player at (only called for WORLD_SPAWN and ORIGIN)
+    private static String standName(RSS_SpawnFunctions.Stand stand) {
+        return stand.step() == RSS_SpawnFunctions.StandStep.ORIGIN ? "the surface at the world origin" : "the world spawn";
+    }
+
     // Says whether a block lies inside the protected zone of any saved spawn
     private static boolean blockInZone(Block block) {
         return functions.isProtected(block.getWorld(), block.getX(), block.getY(), block.getZ());
@@ -163,6 +168,14 @@ public class RSS_SpawnControlListeners implements Listener {
         movedIds.remove(event.getPlayer().getUniqueId());
     }
 
+    // F3: puts a respawning player where standSpot said, and logs when that is a fallback landing because no safe spot exists at or near their saved spawn.
+    // Why the log: a landing is the world spawn or the world origin, which can be far from their spawn area, so an admin needs to see it happened. The saved spawn itself is never changed by a landing, and no message is sent to the player (the same rule as the border respawn override). A KEPT result is logged once inside standSpot.
+    private void applyStand(PlayerRespawnEvent event, RSS_SpawnFunctions.Stand stand) {
+        event.setRespawnLocation(stand.where());
+        if (stand.isLanding())
+            plugin.getLogger().warning("RandomServerSpawn found no safe spot at or near the saved spawn of player " + event.getPlayer().getUniqueId() + ", so they respawned at " + standName(stand) + " instead. That landing was not saved as their spawn.");
+    }
+
     // Respawns the player at their own saved spawn when they have no usable bed or respawn anchor, and keeps every respawn inside the world border
     @EventHandler
     public void onPlayerRespawn(PlayerRespawnEvent event) {
@@ -176,7 +189,8 @@ public class RSS_SpawnControlListeners implements Listener {
         final RSS_DatabaseManager.PlayerData ownSpawn = spawnMap.get(id);
 
         if (ownSpawn != null && !borderGuard.isStale(ownSpawn)) {
-            event.setRespawnLocation(functions.safeRespawn(ownSpawn));
+            // F3: standSpot replaces safeRespawn, so a hazard on the saved column no longer puts the player in the hazard.
+            applyStand(event, functions.standSpot(ownSpawn));
             return;
         }
 
@@ -187,7 +201,8 @@ public class RSS_SpawnControlListeners implements Listener {
                 // Another thread registered this player first, so the candidate was not used and goes back to the pool.
                 if (fresh.x() != cand.x() || fresh.y() != cand.y() || fresh.z() != cand.z())
                     spawnPool.giveBack(cand);
-                event.setRespawnLocation(functions.toLocation(fresh));
+                // F3: the pooled spawn was checked when it was found, but the column can have changed since, so it goes through standSpot too and not straight to toLocation.
+                applyStand(event, functions.standSpot(fresh));
                 return;
             }
         }
