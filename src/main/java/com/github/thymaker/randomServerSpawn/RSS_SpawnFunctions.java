@@ -125,6 +125,13 @@ public class RSS_SpawnFunctions {
         return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
     }
 
+    // F2: true when a location is in the column of a saved spawn: the same world and the same block X and Z. The join check and the rescue check use it to make sure the player is still where this plugin put them before they are nudged to a corrected spot.
+    // Why: both checks run some ticks after the first teleport, and another plugin (or the player) may have moved them meanwhile. Nudging someone who is no longer at the saved spot would teleport them away from where they went on their own.
+    // getBlockX and getBlockZ floor the coordinate, like the player's own block position does, so a saved spawn at a negative X or Z (block -1 spans -1.0 up to but not including 0.0) still matches a player standing at -0.5. It only reads the Location, so it is safe on any thread, but every caller is on the main thread.
+    public boolean isAtColumn(Location at, RSS_DatabaseManager.PlayerData d) {
+        return at != null && at.getWorld() == serverWorld && at.getBlockX() == d.x() && at.getBlockZ() == d.z();
+    }
+
     // F3: returns where a player is put for a saved spawn, after checking that the spot can still be stood on. This replaces safeRespawn.
     // Why: safeRespawn stood the player on the highest block of the saved column without looking at what that block was, so lava, magma or a cactus on top put the player in the hazard. Walking down the column is no fix either, because below a lava top the only standable places are caves or a lava lake bed, which brings back the cave softlock the minimum height and the exit check exist to prevent.
     // The chain goes from the cheapest answer to the last resort, and a hazard is local, so a neighbouring column almost always keeps the player inside their own spawn area: (1) the saved spot, (2) the top of the saved column, (3) a small search around the column, (4) the world spawn landing, then the world origin landing, (5) the saved spot anyway.

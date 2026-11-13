@@ -1,6 +1,7 @@
 package com.github.thymaker.randomServerSpawn;
 
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -17,7 +18,9 @@ import org.bukkit.event.world.StructureGrowEvent;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
 
 import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 
@@ -152,14 +155,91 @@ public class RSS_SpawnControlListeners implements Listener {
     }
 
     // Tells the player once, when they join, that a random spawn was applied to them
+    // F2: a SPAWN join no longer greets at once. The saved spot is checked first (settleSpawn, one tick later) and the greeting follows the final position. A BORDER join is a landing at the world spawn or the world origin and not a saved spot, so it is announced at once as before.
+    // Why one tick later and not here: the async join handler runs off the main thread and must never read blocks, and this event is the first place on the main thread. Waiting one tick lets the player be fully in the world before a teleportAsync is started for them (a real-server check confirms the player's location is still the saved spot at that tick).
     @EventHandler
     public void onPlayerFirstJoin(PlayerJoinEvent event) {
-        final MoveKind kind = movedIds.remove(event.getPlayer().getUniqueId());
+        final Player player = event.getPlayer();
+        final MoveKind kind = movedIds.remove(player.getUniqueId());
 
-        if (kind == MoveKind.SPAWN)
-            event.getPlayer().sendMessage(RSS_SpawnFunctions.msgSpawn);
-        else if (kind == MoveKind.BORDER)
-            event.getPlayer().sendMessage(RSS_SpawnFunctions.msgBorder);
+        if (kind == MoveKind.SPAWN) {
+            try {
+                Bukkit.getScheduler().runTask(plugin, () -> settleSpawn(player));
+            } catch (RuntimeException e) {
+                // The scheduler refuses new tasks when the plugin was disabled meanwhile. The player was still moved to their saved spawn, so they are greeted at once and the check is skipped.
+                player.sendMessage(RSS_SpawnFunctions.msgSpawn);
+            }
+        } else if (kind == MoveKind.BORDER)
+            player.sendMessage(RSS_SpawnFunctions.msgBorder);
+    }
+
+    // F2: runs on the main thread one tick after a SPAWN join. Looks at the saved spot the player was just put at, nudges them once to a safe spot if it is no longer safe (a block was placed on it, a hazard formed, the grass died), and greets them.
+    // Why: join used to trust the saved spot, so a player could be placed inside a block. Only the respawn handler checked it. The async join handler cannot read blocks, so the check is done here, on the main thread, after the move.
+    // The player is checked only if they are still in the saved column. Another plugin may have moved them in the last tick, and teleporting them back toward the saved spot would undo that. A stale or missing entry (the border changed again in the meantime) is not checked either, because standSpot assumes the saved column is inside the border. Both cases just get the greeting.
+    // The nudge is never checked again, so a player is teleported at most once here.
+    private void settleSpawn(Player player) {
+        try {
+            if (!player.isOnline())
+                return;
+
+            final RSS_DatabaseManager.PlayerData entry = spawnMap.get(player.getUniqueId());
+            if (entry == null || borderGuard.isStale(entry) || !functions.isAtColumn(player.getLocation(), entry)) {
+                player.sendMessage(RSS_SpawnFunctions.msgSpawn);
+                return;
+            }
+
+            final RSS_SpawnFunctions.Stand stand = functions.standSpot(entry);
+            switch (stand.step()) {
+                // The column top or a nearby column is still the player's own spawn area, so they are told as usual, after the move.
+                case COLUMN, NEARBY -> nudge(player, stand.where(), true);
+                // A landing is the world spawn or the world origin and not their spawn area, so no message (like the respawn override) and one warning for the admin. The landing is not saved as their spawn.
+                case WORLD_SPAWN, ORIGIN -> {
+                    plugin.getLogger().warning("RandomServerSpawn found no safe spot at or near the saved spawn of player " + player.getUniqueId() + " at join, so it moved them to " + standName(stand) + " instead. That landing was not saved as their spawn.");
+                    nudge(player, stand.where(), false);
+                }
+                // SAVED: the spot is fine. KEPT: nothing better exists (standSpot logged it once), so they stay at the saved spot.
+                default -> player.sendMessage(RSS_SpawnFunctions.msgSpawn);
+            }
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn could not check the saved spawn of a player who just joined. They stay where they were put.", e);
+        }
+    }
+
+    // F2: teleports a joined player once to a corrected spot. When greet is set the SPAWN text follows the completion of the teleport, so it is said after the final position and not before.
+    // The text is also sent when the teleport fails, throws or is cancelled by another plugin: the player is then at their saved spawn, which is still where the text says they were put. The completion callback may run off the main thread, so the message is handed to the main thread.
+    private void nudge(Player player, Location target, boolean greet) {
+        final CompletableFuture<Boolean> done;
+        try {
+            done = player.teleportAsync(target);
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.WARNING, "RandomServerSpawn could not move player " + player.getUniqueId() + " to a safe spot next to their saved spawn. They stay where they were put.", e);
+            if (greet)
+                player.sendMessage(RSS_SpawnFunctions.msgSpawn);
+            return;
+        }
+
+        done.whenComplete((ok, err) -> {
+            if (err != null)
+                plugin.getLogger().log(Level.WARNING, "RandomServerSpawn's teleport to a safe spot next to the saved spawn of player " + player.getUniqueId() + " failed. They stay where they were put.", err);
+            if (greet)
+                onMain(() -> {
+                    if (player.isOnline())
+                        player.sendMessage(RSS_SpawnFunctions.msgSpawn);
+                });
+        });
+    }
+
+    // F2: runs a task on the main thread: directly when already there, otherwise through the scheduler. A refusal (the plugin was disabled) drops the task, because nothing is left to do on a server that is stopping.
+    private void onMain(Runnable task) {
+        if (Bukkit.isPrimaryThread()) {
+            task.run();
+            return;
+        }
+        try {
+            Bukkit.getScheduler().runTask(plugin, task);
+        } catch (RuntimeException e) {
+            // The plugin was disabled
+        }
     }
 
     // Clears a leftover mark when a player leaves

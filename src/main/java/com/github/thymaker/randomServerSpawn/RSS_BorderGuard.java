@@ -343,7 +343,8 @@ public class RSS_BorderGuard implements Listener {
                 final RSS_DatabaseManager.PlayerData now = spawnMap.get(id);
                 if (now == null || isStale(now))
                     return;
-                moveBack(p, fn.toLocation(now), RSS_SpawnFunctions.msgSpawn);
+                // F2: the new spawn comes from the pool, but the spot can have changed since it was found, so it goes through the same check as a rescue to a saved spawn.
+                moveToSpawn(p, now);
             });
         } catch (RuntimeException e) {
             // The plugin was disabled
@@ -367,7 +368,11 @@ public class RSS_BorderGuard implements Listener {
                     stuck++;
                     continue;
                 }
-                moveBack(p, dest.where(), dest.msg());
+                // F2: a destination that is the player's own saved spawn is checked (moveToSpawn), a temporary landing is not a saved spot and is used as it is.
+                if (dest.own() != null)
+                    moveToSpawn(p, dest.own());
+                else
+                    moveBack(p, dest.where(), dest.msg(), null);
             } catch (RuntimeException e) {
                 plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn could not move a player back inside the world border.", e);
             }
@@ -384,25 +389,49 @@ public class RSS_BorderGuard implements Listener {
     private Dest pickDest(UUID id, RSS_SpawnFunctions.BorderSnap s) {
         final RSS_DatabaseManager.PlayerData own = spawnMap.get(id);
         if (own != null && s.blocks().contains(own.x(), own.z()))
-            return new Dest(fn.toLocation(own), RSS_SpawnFunctions.msgSpawn);
+            return new Dest(fn.toLocation(own), RSS_SpawnFunctions.msgSpawn, own);
 
         final PointD ws = spawnLanding();
         if (ws != null)
-            return new Dest(new Location(serverWorld, ws.x(), ws.y(), ws.z()), RSS_SpawnFunctions.msgBorder);
+            return new Dest(new Location(serverWorld, ws.x(), ws.y(), ws.z()), RSS_SpawnFunctions.msgBorder, null);
 
         final RSS_SpawnPool source = pool;
         final RSS_SpawnFunctions.SpawnPos pooled = source == null ? null : source.peekInside(s);
         if (pooled != null)
-            return new Dest(new Location(serverWorld, pooled.x() + 0.5, pooled.y() + 1, pooled.z() + 0.5), RSS_SpawnFunctions.msgBorder);
+            return new Dest(new Location(serverWorld, pooled.x() + 0.5, pooled.y() + 1, pooled.z() + 0.5), RSS_SpawnFunctions.msgBorder, null);
 
         final PointD origin = originLanding();
         if (origin != null)
-            return new Dest(new Location(serverWorld, origin.x(), origin.y(), origin.z()), RSS_SpawnFunctions.msgBorder);
+            return new Dest(new Location(serverWorld, origin.x(), origin.y(), origin.z()), RSS_SpawnFunctions.msgBorder, null);
         return null;
     }
 
+    // F2: moves a player who is outside the border to their own saved spawn, checking that the spot can still be stood on. Main thread only (standSpot reads blocks).
+    // Why two paths: the rescue runs for a whole group inside one border event and must never load a chunk synchronously. When the saved column's chunk is already loaded the spot is checked BEFORE the teleport (standSpot reads only loaded chunks), so the player is sent straight to the corrected spot. When it is not loaded nothing is read: the player is teleported to the saved spot, which loads the chunk, and the spot is checked once when they have arrived (settle).
+    private void moveToSpawn(Player p, RSS_DatabaseManager.PlayerData d) {
+        if (serverWorld.isChunkLoaded(d.x() >> 4, d.z() >> 4)) {
+            final RSS_SpawnFunctions.Stand stand = fn.standSpot(d);
+            noteLanding(p, stand);
+            moveBack(p, stand.where(), msgFor(stand), null);
+            return;
+        }
+        moveBack(p, fn.toLocation(d), RSS_SpawnFunctions.msgSpawn, d);
+    }
+
+    // F2: the text a rescued player sees for a final position: the BORDER text for a landing at the world spawn or the world origin, the SPAWN text for a spot in their own spawn area
+    private static String msgFor(RSS_SpawnFunctions.Stand stand) {
+        return stand.isLanding() ? RSS_SpawnFunctions.msgBorder : RSS_SpawnFunctions.msgSpawn;
+    }
+
+    // F2: logs one warning when a stand result is a fallback landing, because that landing can be far from the player's spawn area and an admin should see it happened. The saved spawn is not changed by it. Respawns and joins log the same thing in their own handlers.
+    private void noteLanding(Player p, RSS_SpawnFunctions.Stand stand) {
+        if (stand.isLanding())
+            plugin.getLogger().warning("RandomServerSpawn found no safe spot at or near the saved spawn of player " + p.getUniqueId() + " while moving them back inside the world border, so it put them at " + (stand.step() == RSS_SpawnFunctions.StandStep.ORIGIN ? "the surface at the world origin" : "the world spawn") + " instead. That landing was not saved as their spawn.");
+    }
+
     // Teleports a player back inside the border, shielding them from border damage until it completes
-    private void moveBack(Player p, Location dest, String msg) {
+    // F2: recheck is the saved spawn to look at again once the player has ARRIVED. It is non-null only when the destination was the saved spawn itself and its chunk was not loaded, so the spot could not be checked before the teleport. Every other destination (a checked spot, a landing, the nudge leg) passes null, which also guarantees a player is teleported at most twice per rescue.
+    private void moveBack(Player p, Location dest, String msg, RSS_DatabaseManager.PlayerData recheck) {
         final UUID id = p.getUniqueId();
         final Long until = (long) Bukkit.getCurrentTick() + graceTicks;
         guarded.put(id, until);
@@ -422,15 +451,39 @@ public class RSS_BorderGuard implements Listener {
                     plugin.getLogger().log(Level.WARNING, "RandomServerSpawn could not teleport a player back inside the world border.", err);
                     return;
                 }
+                // F2: the follow-up (the recheck and the message) is handed to the main thread, because this callback may run on another thread and settle reads blocks.
                 if (Boolean.TRUE.equals(ok))
-                    onMain(() -> {
-                        if (p.isOnline())
-                            p.sendMessage(msg);
-                    });
+                    onMain(() -> settle(p, msg, recheck));
             } catch (RuntimeException e) {
                 plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn's rescue teleport callback failed.", e);
             }
         });
+    }
+
+    // F2: runs on the main thread after a rescue teleport completed. When the saved spot could not be checked before the teleport (recheck is set), checks it now that the player is there and nudges them once if it is no longer safe. Then sends the message for the final position, so the player gets exactly one message per rescue.
+    // The check only happens if the player is still online, the entry is still valid and they are still in the saved column (another plugin may have moved them since). The nudge leg is moveBack with recheck null, so it is never checked again. If the nudge cannot even be started the player stays at the saved spot and still gets the first leg's message.
+    private void settle(Player p, String msg, RSS_DatabaseManager.PlayerData recheck) {
+        try {
+            if (!p.isOnline())
+                return;
+
+            if (recheck != null && !isStale(recheck) && fn.isAtColumn(p.getLocation(), recheck)) {
+                final RSS_SpawnFunctions.Stand stand = fn.standSpot(recheck);
+                // SAVED: the spot is fine. KEPT: nothing better exists, so they stay at the saved spot. Every other step is a spot to move to.
+                if (stand.step() != RSS_SpawnFunctions.StandStep.SAVED && stand.step() != RSS_SpawnFunctions.StandStep.KEPT) {
+                    noteLanding(p, stand);
+                    try {
+                        moveBack(p, stand.where(), msgFor(stand), null);
+                        return;
+                    } catch (RuntimeException e) {
+                        plugin.getLogger().log(Level.WARNING, "RandomServerSpawn could not move player " + p.getUniqueId() + " to a safe spot after the rescue teleport. They stay at their saved spawn.", e);
+                    }
+                }
+            }
+            p.sendMessage(msg);
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn could not finish the rescue of player " + p.getUniqueId() + " after the teleport.", e);
+        }
     }
 
     // True while the player's border damage shield is active
@@ -524,7 +577,7 @@ public class RSS_BorderGuard implements Listener {
     public record PointD(double x, double y, double z) {
     }
 
-    // Where a rescued player is put
-    private record Dest(Location where, String msg) {
+    // Where a rescued player is put. own is the player's own saved spawn when the destination is that spawn (tier 1), so the rescue can check the spot before or after the teleport, and null for every temporary landing (the world spawn, a pooled spot, the world origin).
+    private record Dest(Location where, String msg, RSS_DatabaseManager.PlayerData own) {
     }
 }
