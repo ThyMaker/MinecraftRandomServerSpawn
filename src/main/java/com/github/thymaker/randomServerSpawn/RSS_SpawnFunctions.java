@@ -322,6 +322,7 @@ public class RSS_SpawnFunctions {
     }
 
     // Returns the player's saved spawn, or takes a ready one from the pool, registers it in memory and queues it to be saved. Returns the existing entry untouched if there already is one, and null when no spawn could be given in time.
+    // F5: this method logs nothing when it returns null, on purpose. The async join handler is the one caller that reports a failed search, and it logs a single merged warning itself that also says whether the player was placed at a border landing. A wrapper that logged here as well made a fallback join write two lines and was removed. The re-roll worker relies on the silence too, because it retries every sweep and would repeat the line every 5 seconds.
     public RSS_DatabaseManager.PlayerData tryAssign(UUID id, long waitMs) {
         // Lock-free fast path: a player who already has a spawn never touches the pool.
         final RSS_DatabaseManager.PlayerData known = spawnMap.get(id);
@@ -353,16 +354,6 @@ public class RSS_SpawnFunctions {
             return result;
         }
 
-        return null;
-    }
-
-    // Returns the player's valid saved spawn, or gets one from the pool, and logs a warning when none could be given in time
-    public RSS_DatabaseManager.PlayerData assignSpawn(UUID id, long waitMs) {
-        final RSS_DatabaseManager.PlayerData got = tryAssign(id, waitMs);
-        if (got != null)
-            return got;
-
-        databaseManager.logger.warning("RandomServerSpawn could not give player " + id + " a random spawn within " + waitMs + " ms because the spawn pool had no free safe spot ready, so nothing was saved. A new player gets the default spawn for this session and a returning player stays where they logged out. Their next join tries again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");
         return null;
     }
 

@@ -134,7 +134,8 @@ public class RSS_SpawnControlListeners implements Listener {
         }
 
         if (!valid) {
-            entry = functions.assignSpawn(joinId, takeWaitMs);
+            // F5: tryAssign logs nothing when it finds no spawn, so this handler is the one place that reports a failed search. The old wrapper (removed from RSS_SpawnFunctions) logged its own warning and this handler logged a second one when a landing was used, so a fallback join wrote two lines, and a failed join with no landing was recorded only by the wrapper's line.
+            entry = functions.tryAssign(joinId, takeWaitMs);
 
             if (entry == null) {
                 final RSS_SpawnFunctions.Landing landing = functions.borderFallback(where);
@@ -143,8 +144,11 @@ public class RSS_SpawnControlListeners implements Listener {
 
                     // The join event sends the BORDER text
                     movedIds.put(joinId, MoveKind.BORDER);
-                    plugin.getLogger().warning("RandomServerSpawn could not give player " + joinId + " a random spawn, and their location is outside the world border, so they were placed at " + landingName(landing) + " for this session. Nothing was saved, and their next join tries a random spawn again.");
                 }
+
+                // F5: exactly one warning for every failed search, whether or not a landing was used, so the console shows one line per failed join and it says what happened to the player. The landing only lasts for this session, nothing is saved, and the next join searches again.
+                // This handler runs on the async login thread, so it stays free of world API: the landing was measured on the main thread and is only read here, and the logger is thread safe.
+                plugin.getLogger().warning("RandomServerSpawn could not give player " + joinId + " a random spawn within " + takeWaitMs + " ms because the spawn pool had no free safe spot ready, so nothing was saved. " + (landing != null ? "Their location is outside the world border, so they were placed at " + landingName(landing) + " for this session. " : "They keep the location the server chose for them (the default spawn for a new player, where they logged out for a returning player) for this session. ") + "Their next join tries a random spawn again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");
                 return;
             }
         }
