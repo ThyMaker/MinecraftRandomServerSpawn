@@ -3,6 +3,7 @@ package com.github.thymaker.randomServerSpawn;
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
@@ -434,6 +435,45 @@ public class RSS_SpawnControlListeners implements Listener {
         event.setCancelled(true);
         if (igniter != null)
             igniter.sendMessage("You cannot light fires here. This is a protected spawn!");
+    }
+
+    // F4: if a block would FORM in a protected spawn, cancel it.
+    // What forms: snow settling, water freezing into ice, concrete powder hardening, cobblestone or basalt appearing where lava meets water, and (because EntityBlockFormEvent shares this handler list) frost walker ice and a snow golem's trail.
+    // Why: the ground in and around a saved spawn must not change on its own. The handlers above already stop players, so only a player with the bypass permission can change it by hand.
+    // BlockSpreadEvent extends BlockFormEvent but declares its own handler list, so it is NOT delivered here and has its own handler below.
+    // No message and no bypass check: these events have no player behind them, like the explosion and piston handlers above.
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockForm(BlockFormEvent event) {
+        if (blockInZone(event.getBlock()))
+            event.setCancelled(true);
+    }
+
+    // F4: if a block would SPREAD into a protected spawn from outside it, cancel it.
+    // What spreads: grass and mycelium, mushrooms, vines and fire, among others. getBlock() is the block that would be replaced and getSource() is the block it spreads from.
+    // Why only from outside: a spread from inside the zone to inside the zone is allowed, so grass can still spread across a zone (for example over dirt that an admin exposed), and the only thing stopped is the outside world growing into the zone.
+    // Why a handler of its own: onBlockForm never receives a BlockSpreadEvent (see above). No message and no bypass check, because there is no player behind the event.
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockSpread(BlockSpreadEvent event) {
+        if (blockInZone(event.getBlock()) && !blockInZone(event.getSource()))
+            event.setCancelled(true);
+    }
+
+    // F4: if a block in a protected spawn would FADE, melt or disappear, cancel it, except fire.
+    // What fades: snow and ice melting, grass dying to dirt under a block, coral drying out, turtle eggs bursting, and fire burning out.
+    // Why protect it: grass that dies to dirt would stop being a safe block under a saved spawn, and the zone should not change on its own.
+    // Why fire is exempt: a player with the bypass permission can still light a fire inside a zone, and cancelling the fade of that fire would stop it from ever burning out. Fire that nobody lit is already cancelled by onBlockIgnite and onBlockBurn.
+    // getBlock() is the block as it is NOW and getNewState() is the block that would replace it, so reading getBlock() is what sees FIRE for a fire that burns out.
+    // No message and no bypass check, because there is no player behind the event. Leaf decay is a separate event (LeavesDecayEvent) and is deliberately not handled.
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockFade(BlockFadeEvent event) {
+        if (!blockInZone(event.getBlock()))
+            return;
+
+        final Material type = event.getBlock().getType();
+        if (type == Material.FIRE || type == Material.SOUL_FIRE)
+            return;
+
+        event.setCancelled(true);
     }
 
     // Which message a moved player gets when they join
