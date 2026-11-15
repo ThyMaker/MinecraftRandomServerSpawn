@@ -1,6 +1,7 @@
 package com.github.thymaker.randomServerSpawn;
 
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
+import io.papermc.paper.event.player.PlayerItemFrameChangeEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -8,12 +9,23 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.data.Directional;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.ItemFrame;
+import org.bukkit.entity.Painting;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.EntityPlaceEvent;
+import org.bukkit.event.hanging.HangingBreakByEntityEvent;
+import org.bukkit.event.hanging.HangingBreakEvent;
+import org.bukkit.event.hanging.HangingPlaceEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.event.world.StructureGrowEvent;
 
@@ -62,6 +74,38 @@ public class RSS_SpawnControlListeners implements Listener {
     // Says whether a planned block (a BlockState that is not placed yet) lies inside the protected zone of any saved spawn
     private static boolean stateInZone(BlockState state) {
         return functions.isProtected(state.getWorld(), state.getX(), state.getY(), state.getZ());
+    }
+
+    // F4: says whether an entity stands in the protected zone of any saved spawn, judged by the block cell of its position.
+    // Why the position: an armor stand, item frame or painting has no block of its own. getBlockX, getBlockY and getBlockZ floor the coordinate, the same way a player's own block cell is found, so a negative X or Z lands in the right cell (truncating toward zero would put it one block off). isProtected returns false for any world but the overworld.
+    // A painting wider than one block is judged by its centre, so one that straddles the edge of a zone follows the cell its centre is in.
+    private static boolean entityInZone(Entity entity) {
+        final Location at = entity.getLocation();
+        return functions.isProtected(at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ());
+    }
+
+    // F4: says whether an entity is one of the three kinds this plugin protects: an armor stand, an item frame (a glow item frame is an ItemFrame too) or a painting.
+    // Why not Hanging: a leash knot is a Hanging entity as well, and a leash knot is not a build, so leads on fences keep working inside a zone.
+    // It is a plain type test on purpose. The damage handler runs for EVERY damage event on the server, so it asks this first and only a protected kind of entity ever reaches the zone loop.
+    private static boolean isGuardedEntity(Entity entity) {
+        return entity instanceof ArmorStand || entity instanceof ItemFrame || entity instanceof Painting;
+    }
+
+    // F4: finds the player behind a cause of damage or removal, or returns null when there is none.
+    // A player counts as themselves, and a projectile counts as the player who shot it, so an arrow from a bypass holder passes and an arrow from anyone else is stopped. A skeleton, a dispenser, a creeper, TNT and a null cause (an explosion has no remover) all give null.
+    // A null argument needs no separate check, because instanceof is false for null.
+    private static Player playerBehind(Entity cause) {
+        if (cause instanceof Player player)
+            return player;
+        if (cause instanceof Projectile projectile && projectile.getShooter() instanceof Player shooter)
+            return shooter;
+        return null;
+    }
+
+    // F4: tells a player why something was refused. A null player (an explosion, a skeleton's arrow, a dispenser) gets nothing, because there is nobody to tell. The caller still cancels the event.
+    private static void deny(Player player, String text) {
+        if (player != null)
+            player.sendMessage(text);
     }
 
     // Reads which way a piston block faces, or returns null when its block data says nothing about a direction
@@ -474,6 +518,129 @@ public class RSS_SpawnControlListeners implements Listener {
             return;
 
         event.setCancelled(true);
+    }
+
+    // F4: if an armor stand would be PLACED in a protected spawn, cancel it.
+    // Two cells are tested: where the stand ends up (its own cell) and the cell on the face of the block it is placed against. They can differ at the edge of a zone, and cancelling when either one is inside leaves no gap.
+    // The type test comes first, because EntityPlaceEvent is also fired for boats, minecarts and end crystals, which are not protected.
+    // The placer is null for a dispenser: the placement is still cancelled, with no message. A player with the bypass permission passes, like for blocks.
+    @EventHandler(ignoreCancelled = true)
+    public void onArmorStandPlace(EntityPlaceEvent event) {
+        final Entity placed = event.getEntity();
+        if (!(placed instanceof ArmorStand))
+            return;
+
+        if (!entityInZone(placed) && !blockInZone(event.getBlock().getRelative(event.getBlockFace())))
+            return;
+
+        final Player placer = event.getPlayer();
+        if (placer != null && placer.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        deny(placer, "You cannot place armor stands here. This is a protected spawn!");
+    }
+
+    // F4: if a player would CHANGE an armor stand (swap what it holds or wears) in a protected spawn, cancel it.
+    // PlayerArmorStandManipulateEvent has its own handler list (it extends PlayerInteractEntityEvent but overrides getHandlers), so this is the only handler that receives it.
+    @EventHandler(ignoreCancelled = true)
+    public void onArmorStandEdit(PlayerArmorStandManipulateEvent event) {
+        if (!entityInZone(event.getRightClicked()))
+            return;
+
+        final Player editor = event.getPlayer();
+        if (editor.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        deny(editor, "You cannot change armor stands here. This is a protected spawn!");
+    }
+
+    // F4: if an armor stand, item frame or painting in a protected spawn would be DAMAGED, cancel it.
+    // Why damage: punching one (survival or creative), shooting it, burning it or blowing it up all go through this event, so cancelling it keeps the thing in place whatever the cause.
+    // The type test comes first because this event fires for every entity on the server, and only the three protected kinds may reach the zone loop.
+    // Four causes are left alone because they are administrative: KILL and SUICIDE (the kill command), VOID (falling out of the world) and CUSTOM (damage another plugin applies, for example to clear entities). Every other cause is cancelled, including causes with no player behind them, which get no message.
+    // EntityDamageByEntityEvent shares this handler list, so one handler sees both. The player behind the damage is the attacker or the shooter of a projectile, and a bypass holder passes.
+    @EventHandler(ignoreCancelled = true)
+    public void onGuardedDamage(EntityDamageEvent event) {
+        final Entity target = event.getEntity();
+        if (!isGuardedEntity(target))
+            return;
+
+        if (!entityInZone(target))
+            return;
+
+        final EntityDamageEvent.DamageCause cause = event.getCause();
+        if (cause == EntityDamageEvent.DamageCause.KILL || cause == EntityDamageEvent.DamageCause.VOID
+                || cause == EntityDamageEvent.DamageCause.SUICIDE || cause == EntityDamageEvent.DamageCause.CUSTOM)
+            return;
+
+        final Player culprit = event instanceof EntityDamageByEntityEvent byEntity ? playerBehind(byEntity.getDamager()) : null;
+        if (culprit != null && culprit.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        deny(culprit, "You cannot destroy armor stands, item frames or paintings here. This is a protected spawn!");
+    }
+
+    // F4: if an item frame or painting would be PLACED in a protected spawn, cancel it.
+    // The type test comes first because leash knots are placed through this event too, and they are not protected.
+    // The two cells are tested for the same reason as in onArmorStandPlace. HangingPlaceEvent has its own handler list.
+    // The placer is null for a dispenser: cancelled with no message. A player with the bypass permission passes.
+    @EventHandler(ignoreCancelled = true)
+    public void onHangingPlace(HangingPlaceEvent event) {
+        final Entity placed = event.getEntity();
+        if (!isGuardedEntity(placed))
+            return;
+
+        if (!entityInZone(placed) && !blockInZone(event.getBlock().getRelative(event.getBlockFace())))
+            return;
+
+        final Player placer = event.getPlayer();
+        if (placer != null && placer.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        deny(placer, "You cannot place item frames or paintings here. This is a protected spawn!");
+    }
+
+    // F4: if an item frame or painting in a protected spawn would be BROKEN OFF the wall by an entity or an explosion, cancel it.
+    // Only the causes ENTITY (a player, a mob or a projectile) and EXPLOSION are stopped. PHYSICS (the wall behind it is gone) and OBSTRUCTION follow block changes this plugin already controls, and DEFAULT is an unspecified cause, so those three are left alone.
+    // HangingBreakByEntityEvent shares this handler list and adds the remover. The remover can be null, for example for an explosion, and playerBehind turns that into "no player": cancelled, no message.
+    @EventHandler(ignoreCancelled = true)
+    public void onHangingBreak(HangingBreakEvent event) {
+        final Entity hanging = event.getEntity();
+        if (!isGuardedEntity(hanging))
+            return;
+
+        if (!entityInZone(hanging))
+            return;
+
+        final HangingBreakEvent.RemoveCause cause = event.getCause();
+        if (cause != HangingBreakEvent.RemoveCause.ENTITY && cause != HangingBreakEvent.RemoveCause.EXPLOSION)
+            return;
+
+        final Player culprit = event instanceof HangingBreakByEntityEvent byEntity ? playerBehind(byEntity.getRemover()) : null;
+        if (culprit != null && culprit.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        deny(culprit, "You cannot destroy armor stands, item frames or paintings here. This is a protected spawn!");
+    }
+
+    // F4: if a player would PLACE an item in, TAKE the item out of, or ROTATE an item frame in a protected spawn, cancel it.
+    // All three actions of PlayerItemFrameChangeEvent are stopped. This is the "change" half of the frame protection. Breaking the frame itself is onGuardedDamage and onHangingBreak.
+    @EventHandler(ignoreCancelled = true)
+    public void onFrameChange(PlayerItemFrameChangeEvent event) {
+        if (!entityInZone(event.getItemFrame()))
+            return;
+
+        final Player changer = event.getPlayer();
+        if (changer.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        deny(changer, "You cannot change item frames here. This is a protected spawn!");
     }
 
     // Which message a moved player gets when they join

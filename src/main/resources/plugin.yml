@@ -11,5 +11,5 @@ load: POSTWORLD
 # The bypass permission
 permissions:
   randomserverspawn.bypass:
-    description: Lets the holder break and place blocks, use buckets and light fires inside protected spawn zones
+    description: Lets the holder break and place blocks, use buckets, light fires, and place, break or change armor stands, item frames and paintings inside protected spawn zones
     default: op
