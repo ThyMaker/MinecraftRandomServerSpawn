@@ -74,14 +74,13 @@ public class RSS_SpawnPool {
     // How many exit checks have run in total
     private int exitChecks;
 
-    // F1: the border snapshot the pool saw last. onBoundsChanged compares the snapshot it is given with this one, so a pause ends only when the border really changed.
-    // Why: the border guard republishes the current snapshot every 100 ticks whether it changed or not, and ending the pause on every call would make a world with no valid spawn generate chunks nonstop. BorderSnap is a record, so equals compares every component. Main thread only.
+    // The border snapshot the pool saw last
     private RSS_SpawnFunctions.BorderSnap lastSnap;
 
-    // F5: how many pauses in a row the pool has had since it last found a spawn or saw the border change. Only the first pause of such a streak is logged as a full warning. Main thread only.
+    // How many pauses in a row the pool has had since it last found a spawn or saw the border change
     private int pausesRow;
 
-    // F5: the tick of the last full warning or reminder about the current streak, so a reminder is logged at most once per reminderTicks. Main thread only.
+    // The tick of the last full warning or reminder about the current streak
     private long noteTick;
 
     public RSS_SpawnPool(RandomServerSpawn plugin, RSS_SpawnFunctions fn, Supplier<RSS_SpawnFunctions.BorderSnap> snap) {
@@ -101,8 +100,7 @@ public class RSS_SpawnPool {
         running = true;
         paused = false;
 
-        // F1/F5: remember the border the pool starts with and begin with a clean failure streak.
-        // Why: the border guard has already taken its first snapshot (see the boot order in onEnable), so this is the baseline onBoundsChanged compares against later.
+        // Remember the border the pool starts with and begin with a clean failure streak.
         lastSnap = snapSource.get();
         pausesRow = 0;
         refill();
@@ -119,7 +117,7 @@ public class RSS_SpawnPool {
         queue.clear();
     }
 
-    // Takes one ready spawn, waiting up to waitMs for one. Returns null when none arrives in time, when the pool is paused with nothing in it, or when the pool is stopped.
+    // Takes one ready spawn, waiting up to waitMs for one
     public RSS_SpawnFunctions.SpawnPos take(long waitMs) {
         final boolean onMain = Bukkit.isPrimaryThread();
         final long endNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, waitMs));
@@ -130,7 +128,7 @@ public class RSS_SpawnPool {
                     if (!running || paused || onMain)
                         return null;
 
-                    // The pool is empty, so make sure a refill is queued, then sleep for one slice. A refill can finish while no kick is queued (for example right after a pause), so the kick is repeated every slice.
+                    // The pool is empty
                     kick();
                     final long leftNs = endNs - System.nanoTime();
                     if (leftNs <= 0)
@@ -140,7 +138,7 @@ public class RSS_SpawnPool {
                         continue;
                 }
 
-                // The pool is below its target now, so ask for a refill.
+                // The pool is below its target
                 kick();
                 if (inside(got))
                     return got;
@@ -173,7 +171,7 @@ public class RSS_SpawnPool {
         }
     }
 
-    // Looks at a ready spawn that is inside the given border snapshot, without taking it out of the pool
+    // Looks at a ready spawn that is inside the given border snapshot
     public RSS_SpawnFunctions.SpawnPos peekInside(RSS_SpawnFunctions.BorderSnap s) {
         for (RSS_SpawnFunctions.SpawnPos p : queue) {
             if (s.blocks().contains(p.x(), p.z()))
@@ -187,9 +185,6 @@ public class RSS_SpawnPool {
         final RSS_SpawnFunctions.BorderSnap now = snapSource.get();
         queue.removeIf(p -> !now.blocks().contains(p.x(), p.z()));
 
-        // F1: a pause means "the last maxTries attempts found nothing inside this border", so it is only worth ending when the border is a different one.
-        // Why: before this change an admin who enlarged a too small or crowded border still had to wait out the rest of the 30 second pause, and new players kept getting fallback landings meanwhile.
-        // The periodic sweep calls this method with the same snapshot every 100 ticks, so the comparison with lastSnap is what stops those calls from cancelling the pause (the running check keeps a stopped pool inert).
         if (running && !now.equals(lastSnap)) {
             lastSnap = now;
             final boolean wasPaused = paused;
@@ -201,7 +196,7 @@ public class RSS_SpawnPool {
             }
             paused = false;
 
-            // P2: the new border gets a full maxTries, whether or not the pool was paused. F5: a changed border also starts a new failure streak, so its first pause is logged in full again.
+            // The new border gets a full maxTries
             missCount = 0;
             pausesRow = 0;
             if (wasPaused)
@@ -243,12 +238,11 @@ public class RSS_SpawnPool {
         }
     }
 
-    // Phase one, step one: pick a random column inside the border and ask for its chunk
     private void startAttempt() {
         final RSS_SpawnFunctions.BorderSnap now = snapSource.get();
         final int[] col = fn.randomColumn(now.blocks());
 
-        // An empty border box (a tiny or fractional border) has no column to pick: count a miss and let the pause logic handle it.
+        // An empty border box has no column to pick: count a miss and let the pause logic handle it.
         if (col == null) {
             endAttempt(false);
             return;
@@ -258,11 +252,10 @@ public class RSS_SpawnPool {
         final int bz = col[1];
         final CompletableFuture<Chunk> load = serverWorld.getChunkAtAsync(bx >> 4, bz >> 4);
 
-        // Which thread completes the future is a real-server check, so the callback hops to the main thread unless it is already there.
+        // Which thread completes the future is a real-server check
         load.whenComplete((chunk, err) -> onMain(() -> afterCentre(chunk, err, bx, bz)));
     }
 
-    // Phase one, step two: the center chunk is loaded, so check the column
     private void afterCentre(Chunk chunk, Throwable err, int bx, int bz) {
         if (!running)
             return;
@@ -304,7 +297,7 @@ public class RSS_SpawnPool {
         CompletableFuture.allOf(loads.toArray(new CompletableFuture<?>[0])).whenComplete((v, err) -> onMain(() -> afterExit(cand, loads, err)));
     }
 
-    //Every chunk of the plus is loaded (or one failed). Ticket them, run the walk-out check, offer the spawn if it passes
+    //Every chunk of the plus is loaded
     private void afterExit(RSS_SpawnFunctions.SpawnPos cand, List<CompletableFuture<Chunk>> loads, Throwable err) {
         if (!running)
             return;
@@ -315,7 +308,7 @@ public class RSS_SpawnPool {
                 for (CompletableFuture<Chunk> f : loads)
                     hold(f.join());
 
-                // The biome is read only for the statistics, the chunk is ticketed so this cannot load anything.
+                // The biome is read only for the statistics
                 final Biome ground = serverWorld.getBiome(cand.x(), cand.y(), cand.z());
                 final boolean walkable = fn.checkExit(cand);
                 countExit(ground, walkable);
@@ -331,7 +324,7 @@ public class RSS_SpawnPool {
         endAttempt(hit);
     }
 
-    // Adds a spawn to the pool if it still fits. Returns true when the attempt counts as a hit
+    // Adds a spawn to the pool if it still fits
     private boolean offer(RSS_SpawnFunctions.SpawnPos c) {
         if (!inside(c))
             return false;
@@ -355,7 +348,7 @@ public class RSS_SpawnPool {
             return;
 
         if (hit) {
-            // F5: tell the admin once that a failing streak is over, then start counting a new streak from zero. Why: the pauses of the streak were not logged one by one any more, so this line closes it.
+            // Tell the admin once that a failing streak is over, then start counting a new streak from zero
             if (pausesRow > 0) {
                 plugin.getLogger().info("RandomServerSpawn's spawn pool found a free safe spawn again after " + pausesRow + " pause(s) in a row.");
                 pausesRow = 0;
@@ -380,14 +373,13 @@ public class RSS_SpawnPool {
         paused = true;
         missCount = 0;
 
-        // F5: log the first pause of a failing streak in full, then stay silent except for one short reminder per reminderTicks.
-        // Why: on a border that stays unusable this method runs about every 650 ticks, and the same warning 111 times an hour hides every other line in the console.
+        //Log the first pause of a failing streak in full
         pausesRow++;
         if (pausesRow == 1) {
-            plugin.getLogger().warning("RandomServerSpawn made " + maxTries + " attempts in a row without finding a free safe spawn inside the world border, so the spawn pool is pausing for 30 seconds. While it is paused, a new player gets the default spawn for that session and nothing is saved, and a returning player stays where they logged out. Their next join tries again. If this repeats, the border may be small or crowded, or the area may hold few safe columns. Further pauses are not logged as warnings until the pool finds a spawn or the world border changes. While it keeps failing, a short reminder is logged every 10 minutes.");
+            plugin.getLogger().warning("RandomServerSpawn made " + maxTries + " attempts in a row without finding a free safe spawn inside the world border, so the spawn pool is pausing for 30 seconds. While it is paused, a new player gets the default spawn for that session and nothing is saved, and a returning player stays where they logged out. Their next join tries again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");
             noteTick = Bukkit.getCurrentTick();
         } else if (Bukkit.getCurrentTick() - noteTick >= reminderTicks) {
-            plugin.getLogger().info("RandomServerSpawn's spawn pool is still failing: " + pausesRow + " pauses in a row, and no free safe spawn has been found inside the world border. New players keep getting the default spawn for their session and nothing is saved. See the earlier warning for what to check.");
+            plugin.getLogger().info("RandomServerSpawn's spawn pool is still failing: " + pausesRow + " pauses in a row, and no free safe spawn has been found inside the world border. New players will keep getting the default spawn for their session and nothing is saved.");
             noteTick = Bukkit.getCurrentTick();
         }
         try {

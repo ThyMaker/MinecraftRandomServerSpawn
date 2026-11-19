@@ -130,7 +130,7 @@ public final class RandomServerSpawn extends JavaPlugin {
         // Stores the value of the overworld
         serverWorld = Bukkit.getWorlds().getFirst();
 
-        // Writes the shipped config.yml into the plugin folder on the first start and never overwrites an existing file. loadSettings then reads it.
+        // Writes the shipped config.yml into the plugin folder. loadSettings then reads it.
         saveDefaultConfig();
         loadSettings();
 
@@ -148,7 +148,7 @@ public final class RandomServerSpawn extends JavaPlugin {
             databaseManager.createPlayerTables();
             databaseManager.getPlayerData();
         } catch (Exception e) {
-            getLogger().log(Level.SEVERE, "RandomServerSpawn could not load its spawn database, so the plugin is being disabled. Saved spawns were NOT changed. Fix the problem (see the exception below) and restart.", e);
+            getLogger().log(Level.SEVERE, "RandomServerSpawn could not load its spawn database, so the plugin is being disabled. Saved spawns were NOT changed.", e);
 
             spawnMap.clear();
 
@@ -156,16 +156,17 @@ public final class RandomServerSpawn extends JavaPlugin {
             return;
         }
 
-        // S4: The border guard and the spawn pool
+        // The border guard and the spawn pool
         borderGuard = new RSS_BorderGuard(this, functions);
         spawnPool = new RSS_SpawnPool(this, functions, borderGuard::snap);
         borderGuard.attach(spawnPool);
         borderGuard.start();
         spawnPool.start();
 
-        // Player Spawn listener
+        // Player Spawn listeners
         getServer().getPluginManager().registerEvents(listeners, this);
 
+        // Border Guard listeners
         getServer().getPluginManager().registerEvents(borderGuard, this);
     }
 
@@ -185,13 +186,13 @@ public final class RandomServerSpawn extends JavaPlugin {
         int newGap = readInt(cfg, "spawn.minGap", defMinGap, true);
         if (newGap < newRadius) {
             final int fixedGap = Math.max(defMinGap, newRadius);
-            getLogger().warning("Setting spawn.minGap (" + newGap + ") is smaller than protection.radius (" + newRadius + "), so two protected zones could overlap. Using " + fixedGap + " instead.");
+            getLogger().warning("Setting spawn.minGap(" + newGap + ") is smaller than protection.radius(" + newRadius + "), so two protected zones could overlap. Using " + fixedGap + " instead.");
             newGap = fixedGap;
         }
 
         int newHeight = readInt(cfg, "spawn.minHeight", defMinHeight, false);
         if (newHeight > serverWorld.getMaxHeight()) {
-            getLogger().warning("Setting spawn.minHeight (" + newHeight + ") is above the world's maximum height (" + serverWorld.getMaxHeight() + "), so no spawn could ever be found. Using the default " + defMinHeight + ".");
+            getLogger().warning("Setting spawn.minHeight(" + newHeight + ") is above the world's maximum height(" + serverWorld.getMaxHeight() + "), so no spawn could ever be found. Using the default " + defMinHeight + ".");
             newHeight = defMinHeight;
         }
 
@@ -224,7 +225,7 @@ public final class RandomServerSpawn extends JavaPlugin {
         poolSize = newPool;
         takeWaitMs = newWait;
 
-        getLogger().info("Settings loaded: maxTries=" + maxTries + ", minGap=" + minGap + ", protectionRadius=" + protRadius + ", minHeight=" + minHeight + ", graceTicks=" + graceTicks + ", safeBlocks=" + safeBlocks.size() + ", unsafeBlocks=" + unsafeBlocks.size() + ", safeBiomes=" + safeBiomes.size() + ", rayExemptBiomes=" + rayExemptBiomes.size() + ", poolSize=" + poolSize + ", takeWaitMs=" + takeWaitMs + ".");
+        getLogger().info("Settings loaded: maxTries = " + maxTries + ", minGap = " + minGap + ", protectionRadius = " + protRadius + ", minHeight = " + minHeight + ", graceTicks = " + graceTicks + ", safeBlocks = " + safeBlocks.size() + ", unsafeBlocks = " + unsafeBlocks.size() + ", safeBiomes = " + safeBiomes.size() + ", rayExemptBiomes = " + rayExemptBiomes.size() + ", poolSize = " + poolSize + ", takeWaitMs = " + takeWaitMs + ".");
     }
 
     // Reads one whole-number setting
@@ -239,7 +240,7 @@ public final class RandomServerSpawn extends JavaPlugin {
 
         final int value = cfg.getInt(path, def);
         if (mustBePositive && value <= 0) {
-            getLogger().warning("Setting " + path + " must be greater than 0, but it is " + value + ". Using the default " + def + ".");
+            getLogger().warning("Setting: " + path + " must be greater than 0, but it is " + value + ". Using the default " + def + ".");
             return def;
         }
         return value;
@@ -251,7 +252,7 @@ public final class RandomServerSpawn extends JavaPlugin {
             return def;
 
         if (!cfg.isList(path)) {
-            getLogger().warning("Setting " + path + " must be a list of " + what + " names. Using the default list.");
+            getLogger().warning("Setting: " + path + " must be a list of " + what + " names. Using the default list.");
             return def;
         }
 

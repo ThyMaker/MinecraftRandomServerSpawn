@@ -62,7 +62,7 @@ public class RSS_DatabaseManager {
 
     // The text logged for a row that cannot be loaded
     private static String rowText(String uuidText, String worldText, Integer rowX, Integer rowY, Integer rowZ) {
-        return "RandomServerSpawn skipped an unreadable row in player.db: uuid=" + uuidText + " world=" + worldText + " x=" + rowX + " y=" + rowY + " z=" + rowZ;
+        return "RandomServerSpawn skipped an unreadable row in player.db: uuid = " + uuidText + " world = " + worldText + " x = " + rowX + " y = " + rowY + " z = " + rowZ;
     }
 
     // Create the tables in the db file
@@ -90,8 +90,7 @@ public class RSS_DatabaseManager {
         try {
             writer.execute(new SaveTask(d));
         } catch (RejectedExecutionException e) {
-            // S3: execute() throws this once shutdown() has been called (the server is stopping or the plugin was disabled). A join handler calls this method while it holds the registration lock, so the exception must never reach it. The spawn stays in memory, but memory is about to be lost, so the row text is logged at SEVERE for an admin to restore by hand. No stack trace is logged on purpose, because this is an expected condition at shutdown and not a bug.
-            logger.severe("RandomServerSpawn tried to save a spawn after its database writer was shut down (the server is stopping or the plugin was disabled), so it was not saved. " + failText(d));
+            logger.severe("RandomServerSpawn tried to save a spawn after its database writer was shut down. It was not saved. " + failText(d));
         }
     }
 
@@ -112,7 +111,7 @@ public class RSS_DatabaseManager {
 
         if (!finished) {
             final List<Runnable> dropped = writer.shutdownNow();
-            logger.severe("RandomServerSpawn could not finish saving spawns before shutdown (limit " + flushWaitSec + " seconds, or the shutdown was interrupted). " + dropped.size() + " queued save(s) never started and are lost, and a save that was running was interrupted and may be lost too. Each lost row is listed below so it can be restored by hand.");
+            logger.severe("RandomServerSpawn could not finish saving spawns before shutdown. " + dropped.size() + " queued save(s) never started and are lost, and a save that was running was interrupted and may be lost too. Each lost row is listed below so it can be restored by hand.");
 
             for (Runnable task : dropped) {
                 if (task instanceof SaveTask save)
@@ -140,7 +139,7 @@ public class RSS_DatabaseManager {
 
     // The text logged when a save fails, with everything needed to put the row back by hand
     private String failText(PlayerData d) {
-        return "RandomServerSpawn could not save a spawn to player.db. The player keeps it in memory until the server stops, but it is not in the database. To restore it, insert this row (columns uuid, world, x, y, z): uuid=" + d.id() + " world=" + worldKey + " x=" + d.x() + " y=" + d.y() + " z=" + d.z();
+        return "RandomServerSpawn could not save a spawn to player.db. The player keeps it in memory until the server stops, but it is not in the database. To restore it, insert this row (columns uuid, world, x, y, z): uuid = " + d.id() + " world = " + worldKey + " x = " + d.x() + " y = " + d.y() + " z = " + d.z();
     }
 
     // Adds data to the db file
@@ -222,14 +221,14 @@ public class RSS_DatabaseManager {
                 }
             }
         } catch (SQLException e) {
-            throw new SQLException("RandomServerSpawn could not read the players table of player.db (" + e.getMessage() + "). If player.db was made by an older version of this plugin it has no world column: stop the server, back up and delete plugins/RandomServerSpawn/player.db (this removes every saved spawn), then start again.", e);
+            throw new SQLException("RandomServerSpawn could not read the players table of player.db(" + e.getMessage() + "). If player.db was made by an older version of this plugin it has no world column: stop the server, back up and delete plugins/RandomServerSpawn/player.db (this removes every saved spawn), then start again.", e);
         }
 
         if (corrupt > 0)
-            logger.severe("RandomServerSpawn skipped " + corrupt + " unreadable row(s) in player.db (each one is listed above). A player whose row was skipped is treated as having no saved spawn, and gets a new random spawn at the next join.");
+            logger.severe("RandomServerSpawn skipped " + corrupt + " unreadable row(s) in player.db. A player whose row was skipped is treated as having no saved spawn, and gets a new random spawn at the next join.");
 
         if (total > 0 && otherWorld == total)
-            logger.severe("RandomServerSpawn found " + total + " saved spawn(s) in player.db, but every one belongs to a different world than the current overworld (" + currentWorld + "), so none were loaded and every returning player will get a new random spawn. If you did not replace the world on purpose, its id may have changed: stop the server and check before players join.");
+            logger.severe("RandomServerSpawn found " + total + " saved spawn(s) in player.db, but every one belongs to a different world than the current overworld(" + currentWorld + "). None were loaded and every returning player will get a new random spawn. If you did not replace the world on purpose, its id may have changed: stop the server and check before players join.");
         else if (otherWorld > 0)
             logger.warning("RandomServerSpawn skipped " + otherWorld + " saved spawn(s) that belong to a different world than the current overworld (" + currentWorld + "). Those players get a new random spawn at their next join.");
 

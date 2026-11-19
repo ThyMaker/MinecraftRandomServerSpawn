@@ -39,7 +39,6 @@ public class RSS_SpawnFunctions {
     // The one registration lock: every write to spawnMap for a player who does not have an entry yet happens while holding it
     private final Object lock = new Object();
 
-    // F3: true once the "no safe spot anywhere" warning of standSpot was logged, so it appears once per server run and not on every respawn. Main thread only, like standSpot.
     private boolean keptWarned;
 
     // Reads the live world border and snapshots it
@@ -125,32 +124,24 @@ public class RSS_SpawnFunctions {
         return new Location(serverWorld, d.x() + 0.5, d.y() + 1, d.z() + 0.5);
     }
 
-    // F2: true when a location is in the column of a saved spawn: the same world and the same block X and Z. The join check and the rescue check use it to make sure the player is still where this plugin put them before they are nudged to a corrected spot.
-    // Why: both checks run some ticks after the first teleport, and another plugin (or the player) may have moved them meanwhile. Nudging someone who is no longer at the saved spot would teleport them away from where they went on their own.
-    // getBlockX and getBlockZ floor the coordinate, like the player's own block position does, so a saved spawn at a negative X or Z (block -1 spans -1.0 up to but not including 0.0) still matches a player standing at -0.5. It only reads the Location, so it is safe on any thread, but every caller is on the main thread.
+    // True when a location is in the column of a saved spawn: the same world and the same block X and Z
     public boolean isAtColumn(Location at, RSS_DatabaseManager.PlayerData d) {
         return at != null && at.getWorld() == serverWorld && at.getBlockX() == d.x() && at.getBlockZ() == d.z();
     }
 
-    // F3: returns where a player is put for a saved spawn, after checking that the spot can still be stood on. This replaces safeRespawn.
-    // Why: safeRespawn stood the player on the highest block of the saved column without looking at what that block was, so lava, magma or a cactus on top put the player in the hazard. Walking down the column is no fix either, because below a lava top the only standable places are caves or a lava lake bed, which brings back the cave softlock the minimum height and the exit check exist to prevent.
-    // The chain goes from the cheapest answer to the last resort, and a hazard is local, so a neighbouring column almost always keeps the player inside their own spawn area: (1) the saved spot, (2) the top of the saved column, (3) a small search around the column, (4) the world spawn landing, then the world origin landing, (5) the saved spot anyway.
-    // Main thread only. The reads of the saved column may load its chunk synchronously (one respawn or one join check can afford that), but the nearby search never loads a chunk. d must not be stale, because the search assumes the saved column is inside the border.
+    // Returns where a player is put for a saved spawn
     public Stand standSpot(RSS_DatabaseManager.PlayerData d) {
-        // Step 1, SAVED: the spot is intact when the ground block is still a safe block and the feet and head cells are clear. This is the old safeRespawn test, ground first, then feet, then head, so an intact spot costs at most 3 reads.
+
         if (safeBlocks.contains(serverWorld.getBlockAt(d.x(), d.y(), d.z()).getType())
                 && isBodyClear(serverWorld.getBlockAt(d.x(), d.y() + 1, d.z()))
                 && isBodyClear(serverWorld.getBlockAt(d.x(), d.y() + 2, d.z())))
             return new Stand(toLocation(d), StandStep.SAVED);
 
-        // Step 2, COLUMN: stand on the top of the same column when that top is safe. The heightmap skips leaves, so a canopy over the column is ignored and the player stands under it, never on it. An empty column reads as one block below the world, which the minimum-height test turns into a skip.
         final int topY = standTop(d.x(), d.z());
         if (topY >= serverWorld.getMinHeight() && canStand(d.x(), topY, d.z()))
-            // When the top is the saved ground block itself (for example the grass turned to dirt) the player does not move, so that case counts as SAVED.
+            // When the top is the saved ground block itself
             return new Stand(new Location(serverWorld, d.x() + 0.5, topY + 1, d.z() + 0.5), topY == d.y() ? StandStep.SAVED : StandStep.COLUMN);
 
-        // Step 3, NEARBY: the nearest column around the saved one that can be stood on. The ring is sorted by distance, so the first match is the nearest one and the loop can stop as soon as a column is beyond the reach.
-        // Why only loaded chunks: this search must never cause a chunk load, and the player respawns right next to the saved column anyway. Why the exact border test at the block centre: it is the same test that decides a player is outside the border, so a nearby spot is never one that border damage would hit.
         final BorderSnap border = borderGuard.snap();
         final int reach = Math.min(standReach, protRadius - 1);
         for (int[] off : standRing) {
@@ -169,7 +160,6 @@ public class RSS_SpawnFunctions {
                 return new Stand(new Location(serverWorld, cx + 0.5, top + 1, cz + 0.5), StandStep.NEARBY);
         }
 
-        // Step 4, WORLD_SPAWN or ORIGIN: the existing landings, the world spawn first and the world origin only when the world spawn is outside the border. Both are already centred and tested against the border.
         final RSS_BorderGuard.PointD spot = borderGuard.spawnLanding();
         if (spot != null)
             return new Stand(new Location(serverWorld, spot.x(), spot.y(), spot.z()), StandStep.WORLD_SPAWN);
@@ -178,20 +168,19 @@ public class RSS_SpawnFunctions {
         if (origin != null)
             return new Stand(new Location(serverWorld, origin.x(), origin.y(), origin.z()), StandStep.ORIGIN);
 
-        // Step 5, KEPT: nothing is usable, so the player stays at the saved spot. The warning is logged once per server run, because it repeats for every respawn while the cause lasts.
         if (!keptWarned) {
             keptWarned = true;
-            databaseManager.logger.warning("RandomServerSpawn found no safe spot at or near the saved spawn (" + d.x() + ", " + d.y() + ", " + d.z() + ") of player " + d.id() + ", and it has no world spawn or world origin landing inside the world border either, so the player is placed at the saved spot anyway. This is logged once per server run. Check that spot for lava, a cactus or other blocks, and make sure the world border contains the world spawn or the world origin (0, 0).");
+            databaseManager.logger.warning("RandomServerSpawn found no safe spot at or near the saved spawn (" + d.x() + ", " + d.y() + ", " + d.z() + ") of player " + d.id() + ", and it has no world spawn or world origin landing inside the world border either, so the player is placed at the saved spot anyway. Check that spot for lava, a cactus or other blocks, and make sure the world border contains the world spawn or the world origin (0, 0).");
         }
         return new Stand(toLocation(d), StandStep.KEPT);
     }
 
-    // F3: the top block of a column for the stand checks. MOTION_BLOCKING_NO_LEAVES is used like in the exit check, so leaves over the column never count as the top and a player is never put on a canopy.
+    //The top block of a column for the stand checks
     private int standTop(int bx, int bz) {
         return serverWorld.getHighestBlockYAt(bx, bz, HeightMap.MOTION_BLOCKING_NO_LEAVES);
     }
 
-    // F3: true when a player can stand on the block at (bx, topY, bz): the block is solid, not a liquid, not a hurting top block and not on the deny list, and the feet and head cells above it are clear. The ground is read once and then judged, so a rejected column costs 2 reads with the heightmap read.
+    // True when a player can stand on the block at (bx, topY, bz)
     private boolean canStand(int bx, int topY, int bz) {
         final Block ground = serverWorld.getBlockAt(bx, topY, bz);
         final Material type = ground.getType();
@@ -201,7 +190,7 @@ public class RSS_SpawnFunctions {
         return isBodyClear(serverWorld.getBlockAt(bx, topY + 1, bz)) && isBodyClear(serverWorld.getBlockAt(bx, topY + 2, bz));
     }
 
-    // F3: builds standRing once. Every offset inside the circle of radius standReach except the saved column, sorted by squared distance, then dz, then dx.
+    //Builds standRing once. Every offset inside the circle of radius standReach except the saved column, sorted by squared distance, then dz, then dx.
     private static int[][] buildStandRing() {
         final List<int[]> cells = new ArrayList<>();
         for (int dx = -standReach; dx <= standReach; dx++) {
@@ -321,8 +310,7 @@ public class RSS_SpawnFunctions {
         }
     }
 
-    // Returns the player's saved spawn, or takes a ready one from the pool, registers it in memory and queues it to be saved. Returns the existing entry untouched if there already is one, and null when no spawn could be given in time.
-    // F5: this method logs nothing when it returns null, on purpose. The async join handler is the one caller that reports a failed search, and it logs a single merged warning itself that also says whether the player was placed at a border landing. A wrapper that logged here as well made a fallback join write two lines and was removed. The re-roll worker relies on the silence too, because it retries every sweep and would repeat the line every 5 seconds.
+    // Returns the player's saved spawn, or takes a ready one from the pool
     public RSS_DatabaseManager.PlayerData tryAssign(UUID id, long waitMs) {
         // Lock-free fast path: a player who already has a spawn never touches the pool.
         final RSS_DatabaseManager.PlayerData known = spawnMap.get(id);
@@ -399,10 +387,10 @@ public class RSS_SpawnFunctions {
     public record Landing(Location where, boolean atOrigin) {
     }
 
-    // F3: which step of the standSpot chain produced a position, from the cheapest to the last resort
+    // Which step of the standSpot chain produced a position, from the cheapest to the last resort
     public enum StandStep {SAVED, COLUMN, NEARBY, WORLD_SPAWN, ORIGIN, KEPT}
 
-    // F3: where a player is put for a saved spawn, and which step of the chain chose it. A landing (the world spawn or the world origin) is not the player's own spawn area, so callers log it and the join and rescue code (Task 20) treats it differently.
+    // Where a player is put for a saved spawn
     public record Stand(Location where, StandStep step) {
         // True when the position is a fallback landing and not a spot at or next to the saved spawn
         public boolean isLanding() {

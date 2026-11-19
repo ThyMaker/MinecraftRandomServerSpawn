@@ -1,7 +1,4 @@
 # RandomServerSpawn settings.
-# This file is read once when the server starts, so restart the server after changing it.
-# A key that is missing uses its default silently. A key that is present but wrong logs a warning in the console and uses its default.
-# There is deliberately no spawn centre or radius here: the spawn area is always the live world border.
 
 spawn:
   # The closest two saved spawns may be to each other horizontally, in blocks (the larger of the X and Z distance). It must be at least protection.radius, otherwise it is raised to that.
@@ -14,10 +11,10 @@ spawn:
   takeWaitMs: 5000
   # The lowest Y a spawn's ground block may have. This rejects river banks and pit or ravine floors below sea level. Set it at or below the world's minimum height (-64 in the default overworld) to turn the rule off, for example on a superflat world.
   minHeight: 63
-  # Ground blocks a spawn may stand on. Block names such as GRASS_BLOCK (upper or lower case, an optional minecraft: prefix). Must not be empty.
+  # Ground blocks a spawn may stand on. Block names such as GRASS_BLOCK. Must not be empty.
   safeBlocks:
     - GRASS_BLOCK
-  # Blocks that must not be in the two cells the player occupies at a spawn (feet and head), even though a player can walk into them. An empty list [] means nothing is denied.
+  # Blocks that must not be in the two cells the player occupies at a spawn (feet and head), even though a player can walk into them.
   unsafeBlocks:
     - FIRE
     - SOUL_FIRE
@@ -28,7 +25,7 @@ spawn:
     - NETHER_PORTAL
     - END_PORTAL
     - END_GATEWAY
-  # Biomes a spawn may be in. Biome names such as PLAINS (upper or lower case, an optional minecraft: prefix). Must not be empty.
+  # Biomes a spawn may be in. Biome names such as PLAINS. Must not be empty.
   safeBiomes:
     - PLAINS
     - FOREST
@@ -36,7 +33,7 @@ spawn:
     - TAIGA
     - JUNGLE
     - SAVANNA
-  # Tree-dense biomes where the walk-out check for a spawn is skipped. The check makes sure a player can walk out of the protected zone in at least one straight line (north, east, south or west), so a spawn at the bottom of a pit or inside a ring of lava is rejected. In the biomes listed here trunks block those lines too often, so the check is not made (the minimum height still applies). An empty list [] means the check applies in every biome.
+  # Tree-dense biomes where the walk-out check for a spawn is skipped. The check makes sure a player can walk out of the protected zone in at least one straight line (north, east, south or west), so a spawn at the bottom of a pit or inside a ring of lava is rejected. In the biomes listed here trunks block those lines too often, so the check is not made (the minimum height still applies).
   rayExemptBiomes:
     - FOREST
     - DARK_FOREST
@@ -44,9 +41,9 @@ spawn:
     - TAIGA
 
 protection:
-  # The half-width of a protected spawn zone in blocks (the zone reaches one block less than this in every direction). Used for spawn spacing, as the length of the walk-out check, and as the size of the zone that protects blocks. Nothing inside it can be broken, placed, exploded, burned, set on fire (fire), pushed into by pistons, dispensed into, grown into by trees, changed by entities, or reached by fluids (buckets and water or lava flowing in from outside). Blocks in it also cannot form (snow, ice), fade (melting, grass dying under a block, except fire burning out) or be spread into from outside, and armor stands, item frames and paintings in it cannot be placed, broken or changed.
+  # The half-width of a protected spawn zone in blocks. Used for spawn spacing, as the length of the walk-out check, and as the size of the zone that protects blocks.
   radius: 16
-  # The permission that lets a player break and place blocks, empty and fill buckets, light fires, and place, break or change armor stands, item frames and paintings inside a protected spawn zone. Operators have randomserverspawn.bypass by default, anyone else needs it granted, for example with a permissions' plugin. Only the name randomserverspawn.bypass is registered with that operator default, so if you change the name here, grant the new name explicitly. It covers those player actions only: explosions, pistons, flowing water or lava, tree growth, dispensers and fire with no player behind it are always stopped. Holders are also exempt from the world border rescue (they are never teleported back inside when the border shrinks or moves), but not from the join and respawn border rules.
+  # The permission that lets a player bypass spawn protection. Operators have randomserverspawn.bypass by default, anyone else needs it granted, for example with a permissions' plugin. Only the name randomserverspawn.bypass is registered with that operator default, so if you change the name here, grant the new name explicitly. Holders are also exempt from the world border rescue, but not from the join and respawn border rules.
   bypassPermission: randomserverspawn.bypass
 
 rescue:

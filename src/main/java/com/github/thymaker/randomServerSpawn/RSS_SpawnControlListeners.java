@@ -40,7 +40,7 @@ import static com.github.thymaker.randomServerSpawn.RandomServerSpawn.*;
 public class RSS_SpawnControlListeners implements Listener {
 
     private final RandomServerSpawn plugin;
-    // Players whose spawn location was set at the spawn event and who have not joined yet, with the message they are owed
+    // Players whose spawn location was set at the spawn event and who have not joined yet
     private final ConcurrentHashMap<UUID, MoveKind> movedIds = new ConcurrentHashMap<>();
 
     public RSS_SpawnControlListeners(RandomServerSpawn plugin) {
@@ -52,7 +52,7 @@ public class RSS_SpawnControlListeners implements Listener {
         return landing.atOrigin() ? "the surface at the world origin" : "the world spawn";
     }
 
-    // F3: the words a log line uses for the landing a Stand result put a player at (only called for WORLD_SPAWN and ORIGIN)
+    //The words a log line uses for the landing a Stand result put a player at
     private static String standName(RSS_SpawnFunctions.Stand stand) {
         return stand.step() == RSS_SpawnFunctions.StandStep.ORIGIN ? "the surface at the world origin" : "the world spawn";
     }
@@ -76,24 +76,18 @@ public class RSS_SpawnControlListeners implements Listener {
         return functions.isProtected(state.getWorld(), state.getX(), state.getY(), state.getZ());
     }
 
-    // F4: says whether an entity stands in the protected zone of any saved spawn, judged by the block cell of its position.
-    // Why the position: an armor stand, item frame or painting has no block of its own. getBlockX, getBlockY and getBlockZ floor the coordinate, the same way a player's own block cell is found, so a negative X or Z lands in the right cell (truncating toward zero would put it one block off). isProtected returns false for any world but the overworld.
-    // A painting wider than one block is judged by its centre, so one that straddles the edge of a zone follows the cell its centre is in.
+    // Whether an entity stands in the protected zone of any saved spawn, judged by the block cell of its position.
     private static boolean entityInZone(Entity entity) {
         final Location at = entity.getLocation();
         return functions.isProtected(at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ());
     }
 
-    // F4: says whether an entity is one of the three kinds this plugin protects: an armor stand, an item frame (a glow item frame is an ItemFrame too) or a painting.
-    // Why not Hanging: a leash knot is a Hanging entity as well, and a leash knot is not a build, so leads on fences keep working inside a zone.
-    // It is a plain type test on purpose. The damage handler runs for EVERY damage event on the server, so it asks this first and only a protected kind of entity ever reaches the zone loop.
+    // Whether an entity is one of the three kinds this plugin protects: an armor stand, an item frame (a glow item frame is an ItemFrame too) or a painting.
     private static boolean isGuardedEntity(Entity entity) {
         return entity instanceof ArmorStand || entity instanceof ItemFrame || entity instanceof Painting;
     }
 
-    // F4: finds the player behind a cause of damage or removal, or returns null when there is none.
-    // A player counts as themselves, and a projectile counts as the player who shot it, so an arrow from a bypass holder passes and an arrow from anyone else is stopped. A skeleton, a dispenser, a creeper, TNT and a null cause (an explosion has no remover) all give null.
-    // A null argument needs no separate check, because instanceof is false for null.
+    // Finds the player behind a cause of damage or removal, or returns null when there is none.
     private static Player playerBehind(Entity cause) {
         if (cause instanceof Player player)
             return player;
@@ -102,7 +96,7 @@ public class RSS_SpawnControlListeners implements Listener {
         return null;
     }
 
-    // F4: tells a player why something was refused. A null player (an explosion, a skeleton's arrow, a dispenser) gets nothing, because there is nobody to tell. The caller still cancels the event.
+    // Tells a player why something was refused
     private static void deny(Player player, String text) {
         if (player != null)
             player.sendMessage(text);
@@ -179,7 +173,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
 
         if (!valid) {
-            // F5: tryAssign logs nothing when it finds no spawn, so this handler is the one place that reports a failed search. The old wrapper (removed from RSS_SpawnFunctions) logged its own warning and this handler logged a second one when a landing was used, so a fallback join wrote two lines, and a failed join with no landing was recorded only by the wrapper's line.
+            // tryAssign logs nothing when it finds no spawn, so this handler reports a failed search
             entry = functions.tryAssign(joinId, takeWaitMs);
 
             if (entry == null) {
@@ -191,9 +185,8 @@ public class RSS_SpawnControlListeners implements Listener {
                     movedIds.put(joinId, MoveKind.BORDER);
                 }
 
-                // F5: exactly one warning for every failed search, whether or not a landing was used, so the console shows one line per failed join and it says what happened to the player. The landing only lasts for this session, nothing is saved, and the next join searches again.
-                // This handler runs on the async login thread, so it stays free of world API: the landing was measured on the main thread and is only read here, and the logger is thread safe.
-                plugin.getLogger().warning("RandomServerSpawn could not give player " + joinId + " a random spawn within " + takeWaitMs + " ms because the spawn pool had no free safe spot ready, so nothing was saved. " + (landing != null ? "Their location is outside the world border, so they were placed at " + landingName(landing) + " for this session. " : "They keep the location the server chose for them (the default spawn for a new player, where they logged out for a returning player) for this session. ") + "Their next join tries a random spawn again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");
+                // One warning for every failed search
+                plugin.getLogger().warning("RandomServerSpawn could not give player " + joinId + " a random spawn within " + takeWaitMs + " ms because the spawn pool had no free safe spot ready, so nothing was saved. " + (landing != null ? "Their location is outside the world border, so they were placed at " + landingName(landing) + " for this session. " : "They keep the location the server chose for them for this session. ") + "Their next join will try a random spawn again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");
                 return;
             }
         }
@@ -204,8 +197,6 @@ public class RSS_SpawnControlListeners implements Listener {
     }
 
     // Tells the player once, when they join, that a random spawn was applied to them
-    // F2: a SPAWN join no longer greets at once. The saved spot is checked first (settleSpawn, one tick later) and the greeting follows the final position. A BORDER join is a landing at the world spawn or the world origin and not a saved spot, so it is announced at once as before.
-    // Why one tick later and not here: the async join handler runs off the main thread and must never read blocks, and this event is the first place on the main thread. Waiting one tick lets the player be fully in the world before a teleportAsync is started for them (a real-server check confirms the player's location is still the saved spot at that tick).
     @EventHandler
     public void onPlayerFirstJoin(PlayerJoinEvent event) {
         final Player player = event.getPlayer();
@@ -222,10 +213,7 @@ public class RSS_SpawnControlListeners implements Listener {
             player.sendMessage(RSS_SpawnFunctions.msgBorder);
     }
 
-    // F2: runs on the main thread one tick after a SPAWN join. Looks at the saved spot the player was just put at, nudges them once to a safe spot if it is no longer safe (a block was placed on it, a hazard formed, the grass died), and greets them.
-    // Why: join used to trust the saved spot, so a player could be placed inside a block. Only the respawn handler checked it. The async join handler cannot read blocks, so the check is done here, on the main thread, after the move.
-    // The player is checked only if they are still in the saved column. Another plugin may have moved them in the last tick, and teleporting them back toward the saved spot would undo that. A stale or missing entry (the border changed again in the meantime) is not checked either, because standSpot assumes the saved column is inside the border. Both cases just get the greeting.
-    // The nudge is never checked again, so a player is teleported at most once here.
+    //  Looks at the saved spot the player was just put at, nudges them once to a safe spot if it is no longer safe
     private void settleSpawn(Player player) {
         try {
             if (!player.isOnline())
@@ -254,8 +242,7 @@ public class RSS_SpawnControlListeners implements Listener {
         }
     }
 
-    // F2: teleports a joined player once to a corrected spot. When greet is set the SPAWN text follows the completion of the teleport, so it is said after the final position and not before.
-    // The text is also sent when the teleport fails, throws or is cancelled by another plugin: the player is then at their saved spawn, which is still where the text says they were put. The completion callback may run off the main thread, so the message is handed to the main thread.
+    // Teleports a joined player once to a corrected spot
     private void nudge(Player player, Location target, boolean greet) {
         final CompletableFuture<Boolean> done;
         try {
@@ -278,7 +265,7 @@ public class RSS_SpawnControlListeners implements Listener {
         });
     }
 
-    // F2: runs a task on the main thread: directly when already there, otherwise through the scheduler. A refusal (the plugin was disabled) drops the task, because nothing is left to do on a server that is stopping.
+    // Runs a task on the main thread: directly when already there, otherwise through the scheduler. A refusal (the plugin was disabled) drops the task, because nothing is left to do on a server that is stopping.
     private void onMain(Runnable task) {
         if (Bukkit.isPrimaryThread()) {
             task.run();
@@ -297,8 +284,7 @@ public class RSS_SpawnControlListeners implements Listener {
         movedIds.remove(event.getPlayer().getUniqueId());
     }
 
-    // F3: puts a respawning player where standSpot said, and logs when that is a fallback landing because no safe spot exists at or near their saved spawn.
-    // Why the log: a landing is the world spawn or the world origin, which can be far from their spawn area, so an admin needs to see it happened. The saved spawn itself is never changed by a landing, and no message is sent to the player (the same rule as the border respawn override). A KEPT result is logged once inside standSpot.
+    // Puts a respawning player where standSpot said, and logs when that is a fallback landing because no safe spot exists at or near their saved spawn.
     private void applyStand(PlayerRespawnEvent event, RSS_SpawnFunctions.Stand stand) {
         event.setRespawnLocation(stand.where());
         if (stand.isLanding())
@@ -318,7 +304,6 @@ public class RSS_SpawnControlListeners implements Listener {
         final RSS_DatabaseManager.PlayerData ownSpawn = spawnMap.get(id);
 
         if (ownSpawn != null && !borderGuard.isStale(ownSpawn)) {
-            // F3: standSpot replaces safeRespawn, so a hazard on the saved column no longer puts the player in the hazard.
             applyStand(event, functions.standSpot(ownSpawn));
             return;
         }
@@ -330,7 +315,6 @@ public class RSS_SpawnControlListeners implements Listener {
                 // Another thread registered this player first, so the candidate was not used and goes back to the pool.
                 if (fresh.x() != cand.x() || fresh.y() != cand.y() || fresh.z() != cand.z())
                     spawnPool.giveBack(cand);
-                // F3: the pooled spawn was checked when it was found, but the column can have changed since, so it goes through standSpot too and not straight to toLocation.
                 applyStand(event, functions.standSpot(fresh));
                 return;
             }
@@ -481,33 +465,21 @@ public class RSS_SpawnControlListeners implements Listener {
             igniter.sendMessage("You cannot light fires here. This is a protected spawn!");
     }
 
-    // F4: if a block would FORM in a protected spawn, cancel it.
-    // What forms: snow settling, water freezing into ice, concrete powder hardening, cobblestone or basalt appearing where lava meets water, and (because EntityBlockFormEvent shares this handler list) frost walker ice and a snow golem's trail.
-    // Why: the ground in and around a saved spawn must not change on its own. The handlers above already stop players, so only a player with the bypass permission can change it by hand.
-    // BlockSpreadEvent extends BlockFormEvent but declares its own handler list, so it is NOT delivered here and has its own handler below.
-    // No message and no bypass check: these events have no player behind them, like the explosion and piston handlers above.
+    // If a block formed in a protected spawn, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onBlockForm(BlockFormEvent event) {
         if (blockInZone(event.getBlock()))
             event.setCancelled(true);
     }
 
-    // F4: if a block would SPREAD into a protected spawn from outside it, cancel it.
-    // What spreads: grass and mycelium, mushrooms, vines and fire, among others. getBlock() is the block that would be replaced and getSource() is the block it spreads from.
-    // Why only from outside: a spread from inside the zone to inside the zone is allowed, so grass can still spread across a zone (for example over dirt that an admin exposed), and the only thing stopped is the outside world growing into the zone.
-    // Why a handler of its own: onBlockForm never receives a BlockSpreadEvent (see above). No message and no bypass check, because there is no player behind the event.
+    // If a block spreads into a protected spawn from outside it, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onBlockSpread(BlockSpreadEvent event) {
         if (blockInZone(event.getBlock()) && !blockInZone(event.getSource()))
             event.setCancelled(true);
     }
 
-    // F4: if a block in a protected spawn would FADE, melt or disappear, cancel it, except fire.
-    // What fades: snow and ice melting, grass dying to dirt under a block, coral drying out, turtle eggs bursting, and fire burning out.
-    // Why protect it: grass that dies to dirt would stop being a safe block under a saved spawn, and the zone should not change on its own.
-    // Why fire is exempt: a player with the bypass permission can still light a fire inside a zone, and cancelling the fade of that fire would stop it from ever burning out. Fire that nobody lit is already cancelled by onBlockIgnite and onBlockBurn.
-    // getBlock() is the block as it is NOW and getNewState() is the block that would replace it, so reading getBlock() is what sees FIRE for a fire that burns out.
-    // No message and no bypass check, because there is no player behind the event. Leaf decay is a separate event (LeavesDecayEvent) and is deliberately not handled.
+    // If a block in a protected spawn would fade, melt or disappear, cancel it, except fire.
     @EventHandler(ignoreCancelled = true)
     public void onBlockFade(BlockFadeEvent event) {
         if (!blockInZone(event.getBlock()))
@@ -520,10 +492,7 @@ public class RSS_SpawnControlListeners implements Listener {
         event.setCancelled(true);
     }
 
-    // F4: if an armor stand would be PLACED in a protected spawn, cancel it.
-    // Two cells are tested: where the stand ends up (its own cell) and the cell on the face of the block it is placed against. They can differ at the edge of a zone, and cancelling when either one is inside leaves no gap.
-    // The type test comes first, because EntityPlaceEvent is also fired for boats, minecarts and end crystals, which are not protected.
-    // The placer is null for a dispenser: the placement is still cancelled, with no message. A player with the bypass permission passes, like for blocks.
+    // If an armor stand would be placed in a protected spawn, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onArmorStandPlace(EntityPlaceEvent event) {
         final Entity placed = event.getEntity();
@@ -541,8 +510,7 @@ public class RSS_SpawnControlListeners implements Listener {
         deny(placer, "You cannot place armor stands here. This is a protected spawn!");
     }
 
-    // F4: if a player would CHANGE an armor stand (swap what it holds or wears) in a protected spawn, cancel it.
-    // PlayerArmorStandManipulateEvent has its own handler list (it extends PlayerInteractEntityEvent but overrides getHandlers), so this is the only handler that receives it.
+    // If a player changed an armor stand in a protected spawn, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onArmorStandEdit(PlayerArmorStandManipulateEvent event) {
         if (!entityInZone(event.getRightClicked()))
@@ -556,11 +524,7 @@ public class RSS_SpawnControlListeners implements Listener {
         deny(editor, "You cannot change armor stands here. This is a protected spawn!");
     }
 
-    // F4: if an armor stand, item frame or painting in a protected spawn would be DAMAGED, cancel it.
-    // Why damage: punching one (survival or creative), shooting it, burning it or blowing it up all go through this event, so cancelling it keeps the thing in place whatever the cause.
-    // The type test comes first because this event fires for every entity on the server, and only the three protected kinds may reach the zone loop.
-    // Four causes are left alone because they are administrative: KILL and SUICIDE (the kill command), VOID (falling out of the world) and CUSTOM (damage another plugin applies, for example to clear entities). Every other cause is cancelled, including causes with no player behind them, which get no message.
-    // EntityDamageByEntityEvent shares this handler list, so one handler sees both. The player behind the damage is the attacker or the shooter of a projectile, and a bypass holder passes.
+    // If an armor stand, item frame or painting in a protected spawn would be damaged, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onGuardedDamage(EntityDamageEvent event) {
         final Entity target = event.getEntity();
@@ -583,10 +547,7 @@ public class RSS_SpawnControlListeners implements Listener {
         deny(culprit, "You cannot destroy armor stands, item frames or paintings here. This is a protected spawn!");
     }
 
-    // F4: if an item frame or painting would be PLACED in a protected spawn, cancel it.
-    // The type test comes first because leash knots are placed through this event too, and they are not protected.
-    // The two cells are tested for the same reason as in onArmorStandPlace. HangingPlaceEvent has its own handler list.
-    // The placer is null for a dispenser: cancelled with no message. A player with the bypass permission passes.
+    // If an item frame or painting would be placed in a protected spawn, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onHangingPlace(HangingPlaceEvent event) {
         final Entity placed = event.getEntity();
@@ -604,9 +565,7 @@ public class RSS_SpawnControlListeners implements Listener {
         deny(placer, "You cannot place item frames or paintings here. This is a protected spawn!");
     }
 
-    // F4: if an item frame or painting in a protected spawn would be BROKEN OFF the wall by an entity or an explosion, cancel it.
-    // Only the causes ENTITY (a player, a mob or a projectile) and EXPLOSION are stopped. PHYSICS (the wall behind it is gone) and OBSTRUCTION follow block changes this plugin already controls, and DEFAULT is an unspecified cause, so those three are left alone.
-    // HangingBreakByEntityEvent shares this handler list and adds the remover. The remover can be null, for example for an explosion, and playerBehind turns that into "no player": cancelled, no message.
+    // If an item frame or painting in a protected spawn would be broken by an entity or an explosion, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onHangingBreak(HangingBreakEvent event) {
         final Entity hanging = event.getEntity();
@@ -628,8 +587,7 @@ public class RSS_SpawnControlListeners implements Listener {
         deny(culprit, "You cannot destroy armor stands, item frames or paintings here. This is a protected spawn!");
     }
 
-    // F4: if a player would PLACE an item in, TAKE the item out of, or ROTATE an item frame in a protected spawn, cancel it.
-    // All three actions of PlayerItemFrameChangeEvent are stopped. This is the "change" half of the frame protection. Breaking the frame itself is onGuardedDamage and onHangingBreak.
+    // If a player placed an item in, took an item out of, or rotated an item frame in a protected spawn, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onFrameChange(PlayerItemFrameChangeEvent event) {
         if (!entityInZone(event.getItemFrame()))
