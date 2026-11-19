@@ -175,7 +175,7 @@ public class RSS_SpawnFunctions {
         return new Stand(toLocation(d), StandStep.KEPT);
     }
 
-    //The top block of a column for the stand checks
+    // The top block of a column for the stand checks
     private int standTop(int bx, int bz) {
         return serverWorld.getHighestBlockYAt(bx, bz, HeightMap.MOTION_BLOCKING_NO_LEAVES);
     }
@@ -190,7 +190,7 @@ public class RSS_SpawnFunctions {
         return isBodyClear(serverWorld.getBlockAt(bx, topY + 1, bz)) && isBodyClear(serverWorld.getBlockAt(bx, topY + 2, bz));
     }
 
-    //Builds standRing once. Every offset inside the circle of radius standReach except the saved column, sorted by squared distance, then dz, then dx.
+    // Builds standRing once. Every offset inside the circle of radius standReach except the saved column, sorted by squared distance, then dz, then dx.
     private static int[][] buildStandRing() {
         final List<int[]> cells = new ArrayList<>();
         for (int dx = -standReach; dx <= standReach; dx++) {

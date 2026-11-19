@@ -52,7 +52,7 @@ public class RSS_SpawnControlListeners implements Listener {
         return landing.atOrigin() ? "the surface at the world origin" : "the world spawn";
     }
 
-    //The words a log line uses for the landing a Stand result put a player at
+    // The words a log line uses for the landing a Stand result put a player at
     private static String standName(RSS_SpawnFunctions.Stand stand) {
         return stand.step() == RSS_SpawnFunctions.StandStep.ORIGIN ? "the surface at the world origin" : "the world spawn";
     }
@@ -213,7 +213,7 @@ public class RSS_SpawnControlListeners implements Listener {
             player.sendMessage(RSS_SpawnFunctions.msgBorder);
     }
 
-    //  Looks at the saved spot the player was just put at, nudges them once to a safe spot if it is no longer safe
+    // Looks at the saved spot the player was just put at, nudges them once to a safe spot if it is no longer safe
     private void settleSpawn(Player player) {
         try {
             if (!player.isOnline())

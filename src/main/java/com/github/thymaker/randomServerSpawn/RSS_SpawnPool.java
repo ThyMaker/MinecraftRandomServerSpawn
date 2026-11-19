@@ -62,7 +62,7 @@ public class RSS_SpawnPool {
     // True while the pool is pausing after too many misses
     private volatile boolean paused;
 
-    //True while one attempt is in flight
+    // True while one attempt is in flight
     private boolean inFlight;
 
     // Failed attempts in a row since the last hit or pause
@@ -297,7 +297,7 @@ public class RSS_SpawnPool {
         CompletableFuture.allOf(loads.toArray(new CompletableFuture<?>[0])).whenComplete((v, err) -> onMain(() -> afterExit(cand, loads, err)));
     }
 
-    //Every chunk of the plus is loaded
+    // Every chunk of the plus is loaded
     private void afterExit(RSS_SpawnFunctions.SpawnPos cand, List<CompletableFuture<Chunk>> loads, Throwable err) {
         if (!running)
             return;
@@ -373,7 +373,7 @@ public class RSS_SpawnPool {
         paused = true;
         missCount = 0;
 
-        //Log the first pause of a failing streak in full
+        // Log the first pause of a failing streak in full
         pausesRow++;
         if (pausesRow == 1) {
             plugin.getLogger().warning("RandomServerSpawn made " + maxTries + " attempts in a row without finding a free safe spawn inside the world border, so the spawn pool is pausing for 30 seconds. While it is paused, a new player gets the default spawn for that session and nothing is saved, and a returning player stays where they logged out. Their next join tries again. If this repeats, the border may be small or crowded, or the area may hold few safe columns.");

@@ -68,7 +68,7 @@ public final class RandomServerSpawn extends JavaPlugin {
     // Blocks that must not be in the two cells a player occupies at a spawn (feet and head), even though a player can walk into them
     public static volatile Set<Material> unsafeBlocks = defUnsafeBlocks;
 
-    //Biomes where the walk-out exit check is skipped because they are tree-dense
+    // Biomes where the walk-out exit check is skipped because they are tree-dense
     public static volatile Set<Biome> rayExemptBiomes = defRayExempt;
 
     // How many ready spawns the pool keeps in stock
@@ -240,7 +240,7 @@ public final class RandomServerSpawn extends JavaPlugin {
 
         final int value = cfg.getInt(path, def);
         if (mustBePositive && value <= 0) {
-            getLogger().warning("Setting: " + path + " must be greater than 0, but it is " + value + ". Using the default " + def + ".");
+            getLogger().warning("Setting " + path + " must be greater than 0, but it is " + value + ". Using the default " + def + ".");
             return def;
         }
         return value;
@@ -252,7 +252,7 @@ public final class RandomServerSpawn extends JavaPlugin {
             return def;
 
         if (!cfg.isList(path)) {
-            getLogger().warning("Setting: " + path + " must be a list of " + what + " names. Using the default list.");
+            getLogger().warning("Setting " + path + " must be a list of " + what + " names. Using the default list.");
             return def;
         }
 
