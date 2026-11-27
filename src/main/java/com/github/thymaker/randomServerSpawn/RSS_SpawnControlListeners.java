@@ -5,6 +5,7 @@ import io.papermc.paper.event.player.PlayerItemFrameChangeEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
@@ -15,6 +16,7 @@ import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Painting;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
@@ -28,6 +30,7 @@ import org.bukkit.event.hanging.HangingBreakEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.event.world.StructureGrowEvent;
+import org.bukkit.inventory.ItemStack;
 
 import java.util.List;
 import java.util.UUID;
@@ -74,6 +77,15 @@ public class RSS_SpawnControlListeners implements Listener {
     // Says whether a planned block (a BlockState that is not placed yet) lies inside the protected zone of any saved spawn
     private static boolean stateInZone(BlockState state) {
         return functions.isProtected(state.getWorld(), state.getX(), state.getY(), state.getZ());
+    }
+
+    // Says whether ANY of the given planned blocks lies inside a protected zone
+    private static boolean anyStateInZone(List<BlockState> states) {
+        for (BlockState state : states) {
+            if (stateInZone(state))
+                return true;
+        }
+        return false;
     }
 
     // Whether an entity stands in the protected zone of any saved spawn, judged by the block cell of its position.
@@ -211,6 +223,13 @@ public class RSS_SpawnControlListeners implements Listener {
             }
         } else if (kind == MoveKind.BORDER)
             player.sendMessage(RSS_SpawnFunctions.msgBorder);
+
+        // Border check for every join, queued after the settle step above so the two never race. A border change can land between the join handler and the join, and a player who was not online yet is missed by the rescue pass (see rescueJoined).
+        try {
+            Bukkit.getScheduler().runTask(plugin, () -> borderGuard.rescueJoined(player));
+        } catch (RuntimeException e) {
+            // The scheduler refuses new tasks when the plugin was disabled meanwhile, so there is nothing left to check
+        }
     }
 
     // Looks at the saved spot the player was just put at, nudges them once to a safe spot if it is no longer safe
@@ -492,6 +511,46 @@ public class RSS_SpawnControlListeners implements Listener {
         event.setCancelled(true);
     }
 
+    // If a player uses a hoe, a shovel or bone meal on a block in a protected spawn, deny the item.
+    @EventHandler(ignoreCancelled = true)
+    public void onSpawnItemUse(PlayerInteractEvent event) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK)
+            return;
+
+        final Block clicked = event.getClickedBlock();
+        final ItemStack held = event.getItem();
+        if (clicked == null || held == null)
+            return;
+
+        // The cheap item test comes before the zone loop, because this event fires for every click in the world
+        final Material type = held.getType();
+        if (type != Material.BONE_MEAL && !Tag.ITEMS_HOES.isTagged(type) && !Tag.ITEMS_SHOVELS.isTagged(type) && !Tag.ITEMS_AXES.isTagged(type))
+            return;
+
+        if (!blockInZone(clicked))
+            return;
+
+        final Player user = event.getPlayer();
+        if (user.hasPermission(bypassPerm))
+            return;
+
+        event.setUseItemInHand(Event.Result.DENY);
+        user.sendMessage("You cannot use hoes, shovels or bone meal here. This is a protected spawn!");
+    }
+
+    // If bone meal would change a protected spawn, cancel it.
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockFertilize(BlockFertilizeEvent event) {
+        if (!blockInZone(event.getBlock()) && !anyStateInZone(event.getBlocks()))
+            return;
+
+        final Player fertilizer = event.getPlayer();
+        if (fertilizer != null && fertilizer.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        deny(fertilizer, "You cannot use bone meal here. This is a protected spawn!");
+    }
     // If an armor stand would be placed in a protected spawn, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onArmorStandPlace(EntityPlaceEvent event) {

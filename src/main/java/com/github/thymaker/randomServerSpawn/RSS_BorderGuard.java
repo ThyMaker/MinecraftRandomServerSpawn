@@ -142,11 +142,6 @@ public class RSS_BorderGuard implements Listener {
         return snapNow;
     }
 
-    // The latest world spawn exactly as the server reports it
-    public PointD worldSpawn() {
-        return spawnNow;
-    }
-
     // The landing at the world spawn, or null when the world spawn is outside the world border
     public PointD spawnLanding() {
         final PointD spawn = spawnNow;
@@ -332,19 +327,24 @@ public class RSS_BorderGuard implements Listener {
     private void handBack(UUID id) {
         try {
             Bukkit.getScheduler().runTask(plugin, () -> {
-                final Player p = Bukkit.getPlayer(id);
-                if (p == null || !p.isOnline() || p.getWorld() != serverWorld || p.isDead() || isExempt(p) || isGuarded(id))
-                    return;
+                // Every step of this task is guarded, because an exception thrown out of a scheduled task is only logged by the scheduler and skips the log line that names the player. The next sweep retries a player who is still outside the border.
+                try {
+                    final Player p = Bukkit.getPlayer(id);
+                    if (p == null || !p.isOnline() || p.getWorld() != serverWorld || p.isDead() || isExempt(p) || isGuarded(id))
+                        return;
 
-                final Location at = p.getLocation();
-                if (!snapNow.outside(at.getX(), at.getZ()))
-                    return;
+                    final Location at = p.getLocation();
+                    if (!snapNow.outside(at.getX(), at.getZ()))
+                        return;
 
-                final RSS_DatabaseManager.PlayerData now = spawnMap.get(id);
-                if (now == null || isStale(now))
-                    return;
+                    final RSS_DatabaseManager.PlayerData now = spawnMap.get(id);
+                    if (now == null || isStale(now))
+                        return;
 
-                moveToSpawn(p, now);
+                    moveToSpawn(p, now);
+                } catch (RuntimeException e) {
+                    plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn could not move player " + id + " to their new spawn after the re-roll. The next sweep retries it.", e);
+                }
             });
         } catch (RuntimeException e) {
             // The plugin was disabled
@@ -382,6 +382,32 @@ public class RSS_BorderGuard implements Listener {
             lastStuck = stuck;
             if (stuck > 0)
                 plugin.getLogger().warning("RandomServerSpawn found " + stuck + " player(s) outside the world border with no landing available. They were not moved. If this repeats, the world border may be too small or badly placed.");
+        }
+    }
+    // Moves a player who has just joined back inside the border when a border change landed between the join handler and the join.
+    public void rescueJoined(Player p) {
+        try {
+            if (!p.isOnline() || p.getWorld() != serverWorld || p.isDead() || isExempt(p) || isGuarded(p.getUniqueId()))
+                return;
+
+            // The current snapshot, so a border change that already published is seen
+            final RSS_SpawnFunctions.BorderSnap s = snapNow;
+            final Location at = p.getLocation();
+            if (!s.outside(at.getX(), at.getZ()))
+                return;
+
+            // Same destination order as the rescue pass. With no landing available the player stays and the next sweep retries.
+            final Dest dest = pickDest(p.getUniqueId(), s);
+            if (dest == null)
+                return;
+
+            // Checks a destination that is the player's own saved spawn, a temporary landing is used as it is.
+            if (dest.own() != null)
+                moveToSpawn(p, dest.own());
+            else
+                moveBack(p, dest.where(), dest.msg(), null);
+        } catch (RuntimeException e) {
+            plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn could not check whether player " + p.getUniqueId() + " joined outside the world border.", e);
         }
     }
 
