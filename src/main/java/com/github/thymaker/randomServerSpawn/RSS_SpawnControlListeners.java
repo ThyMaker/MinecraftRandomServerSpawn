@@ -9,7 +9,12 @@ import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
+import org.bukkit.block.data.Bisected;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Directional;
+import org.bukkit.block.data.type.Bed;
+import org.bukkit.block.data.type.Stairs;
+import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.ItemFrame;
@@ -65,6 +70,15 @@ public class RSS_SpawnControlListeners implements Listener {
         return functions.isProtected(block.getWorld(), block.getX(), block.getY(), block.getZ());
     }
 
+    // Says whether a block is inside a protected zone, or is one half of a two-block structure whose other half is inside one
+    private static boolean inZoneOrTwin(Block block) {
+        if (blockInZone(block))
+            return true;
+
+        final Block twin = otherHalf(block);
+        return twin != null && blockInZone(twin);
+    }
+
     // Says whether ANY of the given blocks lies inside a protected zone
     private static boolean anyBlockInZone(List<Block> blocks) {
         for (Block movedBlock : blocks) {
@@ -108,10 +122,40 @@ public class RSS_SpawnControlListeners implements Listener {
         return null;
     }
 
-    // Tells a player why something was refused
+    // The least number of ticks between two refusal messages to the same player
+    private static final int denyGapTicks = 40;
+
+    // The tick each player was last sent a refusal message, so holding a mouse button on a protected block does not flood their chat
+    private static final ConcurrentHashMap<UUID, Integer> lastDeny = new ConcurrentHashMap<>();
+
+    // Tells a player why something was refused, at most once per denyGapTicks
     private static void deny(Player player, String text) {
-        if (player != null)
-            player.sendMessage(text);
+        if (player == null)
+            return;
+
+        final int now = Bukkit.getCurrentTick();
+        final Integer last = lastDeny.get(player.getUniqueId());
+        if (last != null && now - last < denyGapTicks)
+            return;
+
+        lastDeny.put(player.getUniqueId(), now);
+        player.sendMessage(text);
+    }
+
+    // Finds the other half of a two-block structure (a bed, a door, a tall plant), or returns null for every other block. Breaking one half makes the game remove the other half too.
+    private static Block otherHalf(Block block) {
+        final BlockData data = block.getBlockData();
+        final Block other;
+
+        if (data instanceof Bed bed)
+            other = block.getRelative(bed.getPart() == Bed.Part.FOOT ? bed.getFacing() : bed.getFacing().getOppositeFace());
+        else if (data instanceof Bisected tall && !(data instanceof Stairs) && !(data instanceof TrapDoor))
+            other = block.getRelative(tall.getHalf() == Bisected.Half.BOTTOM ? BlockFace.UP : BlockFace.DOWN);
+        else
+            return null;
+
+        // Only a block of the same type counts as the other half
+        return other.getType() == block.getType() ? other : null;
     }
 
     // Reads which way a piston block faces, or returns null when its block data says nothing about a direction
@@ -133,10 +177,10 @@ public class RSS_SpawnControlListeners implements Listener {
 
             // Nothing to push: the head still enters the cell in front of the piston.
             if (moved.isEmpty())
-                return blockInZone(piston.getRelative(push));
+                return inZoneOrTwin(piston.getRelative(push));
 
             for (Block block : moved) {
-                if (blockInZone(block.getRelative(push)))
+                if (inZoneOrTwin(block.getRelative(push)))
                     return true;
             }
             return false;
@@ -224,7 +268,7 @@ public class RSS_SpawnControlListeners implements Listener {
         } else if (kind == MoveKind.BORDER)
             player.sendMessage(RSS_SpawnFunctions.msgBorder);
 
-        // Border check for every join, queued after the settle step above so the two never race. A border change can land between the join handler and the join, and a player who was not online yet is missed by the rescue pass (see rescueJoined).
+        // Border check for every join, queued after the settle step above so the two never race
         try {
             Bukkit.getScheduler().runTask(plugin, () -> borderGuard.rescueJoined(player));
         } catch (RuntimeException e) {
@@ -248,7 +292,7 @@ public class RSS_SpawnControlListeners implements Listener {
             switch (stand.step()) {
                 // The column top or a nearby column is still the player's own spawn area, so they are told as usual, after the move.
                 case COLUMN, NEARBY -> nudge(player, stand.where(), true);
-                // A landing is the world spawn or the world origin and not their spawn area, so no message (like the respawn override) and one warning for the admin. The landing is not saved as their spawn.
+                // A landing is the world spawn or the world origin and not their spawn area
                 case WORLD_SPAWN, ORIGIN -> {
                     plugin.getLogger().warning("RandomServerSpawn found no safe spot at or near the saved spawn of player " + player.getUniqueId() + " at join, so it moved them to " + standName(stand) + " instead. That landing was not saved as their spawn.");
                     nudge(player, stand.where(), false);
@@ -301,6 +345,9 @@ public class RSS_SpawnControlListeners implements Listener {
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         movedIds.remove(event.getPlayer().getUniqueId());
+
+        // Forgets the refusal-message cooldown too, so the map never keeps an entry for a player who left
+        lastDeny.remove(event.getPlayer().getUniqueId());
     }
 
     // Puts a respawning player where standSpot said, and logs when that is a fallback landing because no safe spot exists at or near their saved spawn.
@@ -349,40 +396,46 @@ public class RSS_SpawnControlListeners implements Listener {
     // If a block is destroyed by a player in the protected spawn, cancel it
     @EventHandler(ignoreCancelled = true)
     public void onBlockDestroyedInSpawn(BlockBreakEvent event) {
-        if (!blockInZone(event.getBlock()))
-            return;
+        // Breaking one half of a bed, a door or a tall plant also removes the other half, so a half outside the zone is protected too when its other half is inside it.
+        final Block broken = event.getBlock();
+        if (!blockInZone(broken)) {
+            final Block twin = otherHalf(broken);
+            if (twin == null || !blockInZone(twin))
+                return;
+        }
 
         if (event.getPlayer().hasPermission(bypassPerm))
             return;
 
         event.setCancelled(true);
-        event.getPlayer().sendMessage("You cannot destroy blocks here. This is a protected spawn!");
+        deny(event.getPlayer(), "You cannot destroy blocks here. This is a protected spawn!");
     }
 
     // If a block is placed by a player in the protected spawn, cancel it
     @EventHandler(ignoreCancelled = true)
     public void onBlockPlacedInSpawn(BlockPlaceEvent event) {
-        if (!blockInZone(event.getBlock()))
+        // A multi-block placement fires BlockMultiPlaceEvent, where getBlock() is only one of its cells. Every replaced cell is checked too, so a bed or door placed outside the zone cannot put its other half inside it.
+        if (!blockInZone(event.getBlock()) && !(event instanceof BlockMultiPlaceEvent multi && anyStateInZone(multi.getReplacedBlockStates())))
             return;
 
         if (event.getPlayer().hasPermission(bypassPerm))
             return;
 
         event.setCancelled(true);
-        event.getPlayer().sendMessage("You cannot place blocks here. This is a protected spawn!");
+        deny(event.getPlayer(), "You cannot place blocks here. This is a protected spawn!");
     }
 
     // If a block is changed by an entity in the protected spawn, cancel it
     @EventHandler(ignoreCancelled = true)
     public void onEntityChangeBlock(EntityChangeBlockEvent event) {
-        if (blockInZone(event.getBlock()))
+        if (inZoneOrTwin(event.getBlock()))
             event.setCancelled(true);
     }
 
     // If a block is destroyed by an explosion in the protected spawn, cancel it
     @EventHandler(ignoreCancelled = true)
     public void onExplosionChangeBlock(EntityExplodeEvent event) {
-        event.blockList().removeIf(RSS_SpawnControlListeners::blockInZone);
+        event.blockList().removeIf(RSS_SpawnControlListeners::inZoneOrTwin);
     }
 
     // If a block is moved by a piston in the protected spawn, cancel it
@@ -409,7 +462,7 @@ public class RSS_SpawnControlListeners implements Listener {
             return;
 
         event.setCancelled(true);
-        event.getPlayer().sendMessage("You cannot empty a bucket here. This is a protected spawn!");
+        deny(event.getPlayer(), "You cannot empty a bucket here. This is a protected spawn!");
     }
 
     // If a player fills a bucket in the protected spawn, cancel it
@@ -422,13 +475,13 @@ public class RSS_SpawnControlListeners implements Listener {
             return;
 
         event.setCancelled(true);
-        event.getPlayer().sendMessage("You cannot fill a bucket here. This is a protected spawn!");
+        deny(event.getPlayer(), "You cannot fill a bucket here. This is a protected spawn!");
     }
 
     // If a liquid flows into the protected spawn from outside, cancel it
     @EventHandler(ignoreCancelled = true)
     public void onFluidFlow(BlockFromToEvent event) {
-        if (!blockInZone(event.getToBlock()))
+        if (!inZoneOrTwin(event.getToBlock()))
             return;
 
         if (blockInZone(event.getBlock()))
@@ -440,7 +493,7 @@ public class RSS_SpawnControlListeners implements Listener {
     // If a block-sourced explosion (a respawn anchor, a bed in the Nether or the End) would destroy blocks in the protected spawn, keep those blocks
     @EventHandler(ignoreCancelled = true)
     public void onBlockExplosion(BlockExplodeEvent event) {
-        event.blockList().removeIf(RSS_SpawnControlListeners::blockInZone);
+        event.blockList().removeIf(RSS_SpawnControlListeners::inZoneOrTwin);
     }
 
     // If a growing tree or mushroom would place blocks in the protected spawn, drop those blocks from the growth
@@ -457,14 +510,14 @@ public class RSS_SpawnControlListeners implements Listener {
         if (!(dispenser.getBlockData() instanceof Directional facing))
             return;
 
-        if (blockInZone(dispenser.getRelative(facing.getFacing())))
+        if (inZoneOrTwin(dispenser.getRelative(facing.getFacing())))
             event.setCancelled(true);
     }
 
     // If a block in the protected spawn would burn down, cancel it
     @EventHandler(ignoreCancelled = true)
     public void onBlockBurn(BlockBurnEvent event) {
-        if (blockInZone(event.getBlock()))
+        if (inZoneOrTwin(event.getBlock()))
             event.setCancelled(true);
     }
 
@@ -481,7 +534,7 @@ public class RSS_SpawnControlListeners implements Listener {
 
         event.setCancelled(true);
         if (igniter != null)
-            igniter.sendMessage("You cannot light fires here. This is a protected spawn!");
+            deny(igniter, "You cannot light fires here. This is a protected spawn!");
     }
 
     // If a block formed in a protected spawn, cancel it.
@@ -535,7 +588,7 @@ public class RSS_SpawnControlListeners implements Listener {
             return;
 
         event.setUseItemInHand(Event.Result.DENY);
-        user.sendMessage("You cannot use hoes, shovels or bone meal here. This is a protected spawn!");
+        deny(user, "You cannot use hoes, shovels or bone meal here. This is a protected spawn!");
     }
 
     // If bone meal would change a protected spawn, cancel it.
@@ -551,6 +604,13 @@ public class RSS_SpawnControlListeners implements Listener {
         event.setCancelled(true);
         deny(fertilizer, "You cannot use bone meal here. This is a protected spawn!");
     }
+
+    // If a sponge would absorb liquid from a protected spawn, keep that liquid.
+    @EventHandler(ignoreCancelled = true)
+    public void onSpongeAbsorb(SpongeAbsorbEvent event) {
+        event.getBlocks().removeIf(RSS_SpawnControlListeners::stateInZone);
+    }
+
     // If an armor stand would be placed in a protected spawn, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onArmorStandPlace(EntityPlaceEvent event) {
