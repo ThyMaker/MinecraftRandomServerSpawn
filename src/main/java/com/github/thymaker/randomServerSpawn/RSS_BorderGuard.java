@@ -384,30 +384,32 @@ public class RSS_BorderGuard implements Listener {
                 plugin.getLogger().warning("RandomServerSpawn found " + stuck + " player(s) outside the world border with no landing available. They were not moved. If this repeats, the world border may be too small or badly placed.");
         }
     }
-    // Moves a player who has just joined back inside the border when a border change landed between the join handler and the join.
-    public void rescueJoined(Player p) {
+    // Moves a player who has just joined, or whose rescue teleport has just finished, back inside the border when a border change landed in between. Returns true when it started a move, so a caller can skip a message that is no longer true.
+    public boolean rescueJoined(Player p) {
         try {
             if (!p.isOnline() || p.getWorld() != serverWorld || p.isDead() || isExempt(p) || isGuarded(p.getUniqueId()))
-                return;
+                return false;
 
             // The current snapshot, so a border change that already published is seen
             final RSS_SpawnFunctions.BorderSnap s = snapNow;
             final Location at = p.getLocation();
             if (!s.outside(at.getX(), at.getZ()))
-                return;
+                return false;
 
             // Same destination order as the rescue pass. With no landing available the player stays and the next sweep retries.
             final Dest dest = pickDest(p.getUniqueId(), s);
             if (dest == null)
-                return;
+                return false;
 
             // Checks a destination that is the player's own saved spawn, a temporary landing is used as it is.
             if (dest.own() != null)
                 moveToSpawn(p, dest.own());
             else
                 moveBack(p, dest.where(), dest.msg(), null);
+            return true;
         } catch (RuntimeException e) {
             plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn could not check whether player " + p.getUniqueId() + " joined outside the world border.", e);
+            return false;
         }
     }
 
@@ -457,6 +459,8 @@ public class RSS_BorderGuard implements Listener {
     // Teleports a player back inside the border, shielding them from border damage until it completes
     private void moveBack(Player p, Location dest, String msg, RSS_DatabaseManager.PlayerData recheck) {
         final UUID id = p.getUniqueId();
+        // The border snapshot a rescue was planned against, so the completion can tell that the border changed while the teleport was in flight
+        final RSS_SpawnFunctions.BorderSnap issued = snapNow;
         final Long until = (long) Bukkit.getCurrentTick() + graceTicks;
         guarded.put(id, until);
 
@@ -477,7 +481,12 @@ public class RSS_BorderGuard implements Listener {
                 }
                 // F2: the follow-up (the recheck and the message) is handed to the main thread, because this callback may run on another thread and settle reads blocks.
                 if (Boolean.TRUE.equals(ok))
-                    onMain(() -> settle(p, msg, recheck));
+                    onMain(() -> {
+                        // If the border changed while this teleport was in flight, the landing may now be outside it, and the rescue passes skipped this player while the shield was up. Checks again
+                        if (!issued.equals(snapNow) && rescueJoined(p))
+                            return;
+                        settle(p, msg, recheck);
+                    });
             } catch (RuntimeException e) {
                 plugin.getLogger().log(Level.SEVERE, "RandomServerSpawn's rescue teleport callback failed.", e);
             }

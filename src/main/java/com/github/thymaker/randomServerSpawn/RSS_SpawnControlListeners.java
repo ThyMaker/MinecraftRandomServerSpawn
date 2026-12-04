@@ -36,6 +36,8 @@ import org.bukkit.event.hanging.HangingPlaceEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.event.world.StructureGrowEvent;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.PotionMeta;
+import org.bukkit.potion.PotionType;
 
 import java.util.List;
 import java.util.UUID;
@@ -564,7 +566,20 @@ public class RSS_SpawnControlListeners implements Listener {
         event.setCancelled(true);
     }
 
-    // If a player uses a hoe, a shovel or bone meal on a block in a protected spawn, deny the item.
+    // Says whether a player holds a water bottle and clicked a block that the bottle would turn into mud (dirt, coarse dirt or rooted dirt). A water bottle does nothing to any other block, so drinking next to the ground stays allowed.
+    private static boolean isMudBottle(ItemStack held, Block clicked) {
+        // The cheap item test comes first, because this runs for every item used on a block anywhere in the world
+        if (held.getType() != Material.POTION)
+            return false;
+
+        final Material ground = clicked.getType();
+        if (ground != Material.DIRT && ground != Material.COARSE_DIRT && ground != Material.ROOTED_DIRT)
+            return false;
+
+        return held.getItemMeta() instanceof PotionMeta bottle && bottle.getBasePotionType() == PotionType.WATER;
+    }
+
+    // If a player uses a hoe, a shovel, an axe or bone meal on a block in a protected spawn, or a water bottle on dirt there, deny the item.
     @EventHandler(ignoreCancelled = true)
     public void onSpawnItemUse(PlayerInteractEvent event) {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK)
@@ -577,7 +592,7 @@ public class RSS_SpawnControlListeners implements Listener {
 
         // The cheap item test comes before the zone loop, because this event fires for every click in the world
         final Material type = held.getType();
-        if (type != Material.BONE_MEAL && !Tag.ITEMS_HOES.isTagged(type) && !Tag.ITEMS_SHOVELS.isTagged(type) && !Tag.ITEMS_AXES.isTagged(type))
+        if (type != Material.BONE_MEAL && !Tag.ITEMS_HOES.isTagged(type) && !Tag.ITEMS_SHOVELS.isTagged(type) && !Tag.ITEMS_AXES.isTagged(type) && !isMudBottle(held, clicked))
             return;
 
         if (!blockInZone(clicked))
@@ -588,7 +603,7 @@ public class RSS_SpawnControlListeners implements Listener {
             return;
 
         event.setUseItemInHand(Event.Result.DENY);
-        deny(user, "You cannot use hoes, shovels or bone meal here. This is a protected spawn!");
+        deny(user, "You cannot use hoes, shovels, axes, bone meal or water bottles here. This is a protected spawn!");
     }
 
     // If bone meal would change a protected spawn, cancel it.
