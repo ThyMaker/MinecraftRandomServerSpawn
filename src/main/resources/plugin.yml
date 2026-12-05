@@ -5,7 +5,7 @@ version: '${version}'
 main: com.github.thymaker.randomServerSpawn.RandomServerSpawn
 author: Thy Maker
 
-api-version: '26.2'
+api-version: '26.3'
 load: POSTWORLD
 
 # The bypass permission

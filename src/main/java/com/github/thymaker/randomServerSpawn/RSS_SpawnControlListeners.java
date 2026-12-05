@@ -1,5 +1,7 @@
 package com.github.thymaker.randomServerSpawn;
 
+import io.papermc.paper.event.entity.EntityBreakByEntityEvent;
+import io.papermc.paper.event.entity.EntityBreakEvent;
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
 import io.papermc.paper.event.player.PlayerItemFrameChangeEvent;
 import org.bukkit.Bukkit;
@@ -16,6 +18,7 @@ import org.bukkit.block.data.type.Bed;
 import org.bukkit.block.data.type.Stairs;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Cushion;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Painting;
@@ -110,9 +113,9 @@ public class RSS_SpawnControlListeners implements Listener {
         return functions.isProtected(at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ());
     }
 
-    // Whether an entity is one of the three kinds this plugin protects: an armor stand, an item frame (a glow item frame is an ItemFrame too) or a painting.
+    // Whether an entity is one of the four kinds this plugin protects: an armor stand, an item frame (a glow item frame is an ItemFrame too), a painting or a cushion
     private static boolean isGuardedEntity(Entity entity) {
-        return entity instanceof ArmorStand || entity instanceof ItemFrame || entity instanceof Painting;
+        return entity instanceof ArmorStand || entity instanceof ItemFrame || entity instanceof Painting || entity instanceof Cushion;
     }
 
     // Finds the player behind a cause of damage or removal, or returns null when there is none.
@@ -626,11 +629,12 @@ public class RSS_SpawnControlListeners implements Listener {
         event.getBlocks().removeIf(RSS_SpawnControlListeners::stateInZone);
     }
 
-    // If an armor stand would be placed in a protected spawn, cancel it.
+    // If an armor stand or a cushion would be placed in a protected spawn, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onArmorStandPlace(EntityPlaceEvent event) {
         final Entity placed = event.getEntity();
-        if (!(placed instanceof ArmorStand))
+        // Boats, minecarts and end crystals fire this event too and stay unprotected, but cushions (new in 26.3) are protected like armor stands
+        if (!(placed instanceof ArmorStand) && !(placed instanceof Cushion))
             return;
 
         if (!entityInZone(placed) && !blockInZone(event.getBlock().getRelative(event.getBlockFace())))
@@ -641,7 +645,8 @@ public class RSS_SpawnControlListeners implements Listener {
             return;
 
         event.setCancelled(true);
-        deny(placer, "You cannot place armor stands here. This is a protected spawn!");
+        // The text names what was refused
+        deny(placer, placed instanceof Cushion ? "You cannot place cushions here. This is a protected spawn!" : "You cannot place armor stands here. This is a protected spawn!");
     }
 
     // If a player changed an armor stand in a protected spawn, cancel it.
@@ -658,7 +663,7 @@ public class RSS_SpawnControlListeners implements Listener {
         deny(editor, "You cannot change armor stands here. This is a protected spawn!");
     }
 
-    // If an armor stand, item frame or painting in a protected spawn would be damaged, cancel it.
+    // If an armor stand, item frame, painting or cushion in a protected spawn would be damaged, cancel it.
     @EventHandler(ignoreCancelled = true)
     public void onGuardedDamage(EntityDamageEvent event) {
         final Entity target = event.getEntity();
@@ -678,7 +683,7 @@ public class RSS_SpawnControlListeners implements Listener {
             return;
 
         event.setCancelled(true);
-        deny(culprit, "You cannot destroy armor stands, item frames or paintings here. This is a protected spawn!");
+        deny(culprit, "You cannot destroy armor stands, item frames, paintings or cushions here. This is a protected spawn!");
     }
 
     // If an item frame or painting would be placed in a protected spawn, cancel it.
@@ -733,6 +738,31 @@ public class RSS_SpawnControlListeners implements Listener {
 
         event.setCancelled(true);
         deny(changer, "You cannot change item frames here. This is a protected spawn!");
+    }
+
+    // If a cushion in a protected spawn would be broken by an entity or an explosion, cancel it.
+    @EventHandler(ignoreCancelled = true)
+    public void onCushionBreak(EntityBreakEvent event) {
+        final Entity cushion = event.getEntity();
+        // Every other entity that fires this event is left alone, and the cheap type test comes before the zone loop
+        if (!(cushion instanceof Cushion))
+            return;
+
+        if (!entityInZone(cushion))
+            return;
+
+        // Physics (the block under it was removed), obstruction and uncategorised causes pass, like for item frames, because they follow block changes this plugin already controls
+        final EntityBreakEvent.RemoveCause cause = event.getCause();
+        if (cause != EntityBreakEvent.RemoveCause.ENTITY && cause != EntityBreakEvent.RemoveCause.EXPLOSION)
+            return;
+
+        // The player behind the break: the remover, or the shooter of a projectile. Null for mobs and explosions, which are cancelled with no message
+        final Player culprit = event instanceof EntityBreakByEntityEvent byEntity ? playerBehind(byEntity.getRemover()) : null;
+        if (culprit != null && culprit.hasPermission(bypassPerm))
+            return;
+
+        event.setCancelled(true);
+        deny(culprit, "You cannot destroy cushions here. This is a protected spawn!");
     }
 
     // Which message a moved player gets when they join
