@@ -17,4 +17,4 @@ However, please give credit where it is due and be upfront that if you are distr
 On a related note, if you have suggestions for optimazitions or any additional notes and questions please feel to open an issue on the repository using the "feature" type or "question" label.
 
 ## Download:
-[Current release](https://raw.githubusercontent.com/ThyMaker/MinecraftRandomServerSpawn/refs/heads/main/Plugin%20Build/RandomServerSpawn-1.0.jar?token=GHSAT0AAAAAAETACICQTL6AAFG3LYKT3VEY2YTNJJQ)
+[Current release](https://raw.githubusercontent.com/ThyMaker/MinecraftRandomServerSpawn/main/Plugin%20Build/RandomServerSpawn-1.0.jar)
